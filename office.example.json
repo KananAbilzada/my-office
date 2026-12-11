@@ -1,0 +1,12 @@
+{
+  "name": "Office",
+  "ownerName": "You",
+  "bossName": "The Boss",
+  "rooms": ["Demo Studio"],
+  "design": "demo",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "compactWindow": 250000,
+  "chrome": true,
+  "appleSync": false
+}

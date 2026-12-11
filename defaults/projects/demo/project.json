@@ -1,0 +1,52 @@
+{
+  "room": "Demo Studio",
+  "people": [
+    {
+      "agent": "main",
+      "name": "The Boss",
+      "role": "Office boss",
+      "shirt": "#2b2f3a",
+      "skin": "#ecbd96",
+      "hair": "#3a2a20",
+      "pants": "#22252c",
+      "model": "Boss_Male_01",
+      "variant": "01_A"
+    },
+    {
+      "agent": "lead",
+      "name": "Max",
+      "role": "Team lead",
+      "teamLead": true,
+      "row": 2,
+      "shirt": "#2f9e64",
+      "skin": "#a56d4a",
+      "hair": "#8e4a2c",
+      "model": "Developer_Male_01",
+      "variant": "03_A"
+    },
+    {
+      "agent": "frontend",
+      "name": "Ada",
+      "role": "Frontend",
+      "dir": "web",
+      "row": 1,
+      "shirt": "#e8684a",
+      "skin": "#ecbd96",
+      "hair": "#6b4a32",
+      "model": "Developer_Female_02",
+      "variant": "02_A"
+    },
+    {
+      "agent": "backend",
+      "name": "Leo",
+      "role": "Backend",
+      "dir": "api",
+      "row": 1,
+      "shirt": "#3b82c4",
+      "skin": "#f6cfae",
+      "hair": "#1d1a1a",
+      "model": "Developer_Male_02",
+      "variant": "01_A"
+    }
+  ]
+}

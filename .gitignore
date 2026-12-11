@@ -1,0 +1,23 @@
+# dependencies and build output
+node_modules/
+premium-app/node_modules/
+web-premium/
+*.tsbuildinfo
+.DS_Store
+
+# YOUR office: never in git, so updates (git pull / npm run update) never touch it.
+# The repo ships starting copies in defaults/; the first run copies them here.
+#   office.json  names, design, model, port
+#   office/      the Boss's rules (office/rehber.md)
+#   projects/    your rooms, agents, rules and limits
+#   workspace/   the Demo Studio's sample app (your copy)
+#   .runtime/    tokens, chats, history, links to your project folders
+#   designs/*    your design packs (e.g. a paid asset pack), except the free demo design
+/office.json
+/office/
+/projects/
+/workspace/
+/.runtime/
+/designs/*
+!/designs/demo/
+!/designs/README.md

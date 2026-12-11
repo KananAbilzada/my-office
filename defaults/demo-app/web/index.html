@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Demo app</title></head>
+<body>
+  <h1>Hello from the Demo Studio</h1>
+  <p id="msg">Loading…</p>
+  <script>
+    fetch('http://127.0.0.1:3001/hello').then((r) => r.json()).then((d) => { msg.textContent = d.message; })
+      .catch(() => { msg.textContent = 'Start the API: node api/server.js'; });
+  </script>
+</body>
+</html>

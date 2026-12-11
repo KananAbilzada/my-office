@@ -1,0 +1,347 @@
+/* My Office task panel and ask cards , in the premium office's dark look. */
+.task-panel, .person-cards {
+  --panel: rgba(17, 20, 28, 0.94); --ink: #e8eaf0; --muted: #9aa3b2; --line: rgba(255, 255, 255, 0.1);
+  --ok: #22c55e; --work: #60a5fa; --err: #ef4444; --bg: #0b0d12;
+  font-family: ui-sans-serif, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--ink); box-sizing: border-box;
+}
+.task-panel *, .person-cards * { box-sizing: border-box; }
+.task-panel textarea, .task-panel select, .task-panel button { color: inherit; background: rgba(255,255,255,0.06); }
+.task-panel {
+  position: fixed; top: 96px; right: 16px; bottom: 16px; width: 380px; z-index: 60; color: var(--ink); border: 1px solid var(--line); backdrop-filter: blur(10px);
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  border-radius: 12px; background: var(--panel); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+}
+.task-panel[hidden] { display: none; }
+.tp-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.tp-head b { display: block; font-size: 15px; }
+.tp-head small { font-size: 12px; color: var(--muted); }
+.tp-head small.running { color: var(--work); font-weight: 600; }
+.tp-icon { border: 0; background: none; font-size: 16px; cursor: pointer; color: var(--muted); }
+.tp-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.tp-tools select, .tp-tools button, .tp-form button {
+  font: inherit; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink); cursor: pointer;
+}
+.tp-tools select { flex: 1; min-width: 0; }
+.tp-tools .danger { color: var(--err); border-color: rgba(217, 83, 79, 0.4); }
+/* ikon düymələri: ⚡ fast, ＋ yeni söhbət, ■ dayandır */
+.tp-tools .tp-ibtn { flex: 0 0 auto; width: 32px; padding: 0; display: inline-grid; place-items: center; }
+.tp-ibtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tp-ibtn.danger svg { fill: currentColor; stroke: none; }
+.tp-fast svg { stroke-width: 1.8; }
+.tp-tools .tp-fast[aria-pressed="true"] { color: #f59e0b; border-color: rgba(245, 158, 11, 0.6); background: rgba(245, 158, 11, 0.12); }
+.tp-fast[aria-pressed="true"] svg { fill: currentColor; }
+.tp-tools .tp-fast.warn { color: #9ca3af; border-style: dashed; }
+.tp-asks:empty { display: none; }
+.tp-asks { display: grid; gap: 8px; }
+.tp-chat { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.tp-msg { font-size: 15px; line-height: 1.45; padding: 8px 10px; border-radius: 10px; max-width: 92%; white-space: pre-wrap; word-break: break-word; }
+.tp-msg b { display: block; font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.tp-msg.user { align-self: flex-end; background: #e8f0fb; }
+.tp-msg.assistant { align-self: flex-start; background: #fff; border: 1px solid var(--line); }
+.tp-msg.error { align-self: stretch; background: #fff1f0; color: var(--err); }
+.tp-msg.note { align-self: center; background: transparent; color: var(--muted); font-size: 14px; padding: 2px 10px; }
+.tp-form { display: flex; gap: 6px; align-items: flex-end; }
+.tp-form textarea {
+  flex: 1; resize: none; font: inherit; font-size: 15px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--line); background: #fff;
+}
+.tp-form button { background: var(--work); color: #fff; border-color: var(--work); padding: 8px 12px; }
+.tp-form button:disabled { opacity: 0.5; cursor: default; }
+.tp-note { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.4; }
+
+/* ---------- icazə və sual kartları ---------- */
+.person-cards { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.ask-card {
+  pointer-events: auto; width: 260px; padding: 10px 12px; border-radius: 10px; font-size: 12px;
+  background: #fff; color: var(--ink); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); border: 2px solid #f0c99a;
+}
+.ask-card.panel { width: auto; box-shadow: none; }
+.ask-card.question { border-color: #9cc3ec; }
+.ask-who { font-size: 11px; font-weight: 700; color: #9a5a12; margin-bottom: 4px; }
+.ask-card.question .ask-who { color: var(--work); }
+.ask-title { font-weight: 600; margin: 4px 0; line-height: 1.35; }
+.ask-detail {
+  display: block; font-size: 11px; background: #f5f2ec; padding: 5px 7px; border-radius: 6px;
+  max-height: 80px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.ask-buttons { display: flex; gap: 6px; margin-top: 8px; }
+.ask-buttons button, .ask-options button {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--line); background: #fff; color: var(--ink);
+}
+.ask-buttons .yes { background: var(--ok); border-color: var(--ok); color: #fff; }
+.ask-buttons .no { color: var(--err); }
+.ask-options { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0; }
+.ask-options .opt.on { background: var(--work); border-color: var(--work); color: #fff; }
+.ask-other { flex: 1 1 100%; font: inherit; font-size: 12px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--line); }
+.room-head .head-btns { display: flex; gap: 4px; }
+
+/* ---------- panel: bölmələr və tapşırıq tarixçəsi ---------- */
+.tp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tp-tabs button {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border: 0; background: none;
+  color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tp-tabs button.on { color: var(--ink); border-bottom-color: var(--work); }
+.tp-chat[hidden], .tp-history[hidden] { display: none; }
+.tp-empty { list-style: none; font-size: 14px; color: var(--muted); padding: 10px 2px; }
+.tp-history { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.tp-task { padding: 9px 10px; border-radius: 10px; background: #fff; border: 1px solid var(--line); font-size: 14px; }
+.tp-task.expandable { cursor: pointer; }
+.tp-task.clickable { cursor: pointer; transition: border-color .15s, background .15s; }
+.tp-task.clickable:hover { border-color: var(--accent, #4f6bed); }
+.task-panel .tp-task.clickable:hover { background: rgba(255, 255, 255, 0.09); }
+.tp-task-more { font: inherit; font-size: 12px; line-height: 1; padding: 2px 6px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.tp-task-more:hover { color: inherit; }
+.tp-task.open .tp-task-more { transform: rotate(180deg); }
+.task-panel .tp-task-more { border-color: rgba(255, 255, 255, 0.16); }
+.tp-task-head { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.tp-task-head time { margin-left: auto; color: var(--muted); font-size: 11px; }
+.tp-task-src { font-size: 11px; font-weight: 600; color: var(--muted); }
+.tp-task-st { font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: rgba(0, 0, 0, 0.06); color: var(--muted); }
+.tp-task-st.running { background: rgba(59, 130, 196, 0.14); color: var(--work); }
+.tp-task-st.done { background: rgba(47, 158, 100, 0.14); color: var(--ok); }
+.tp-task-st.error { background: rgba(217, 83, 79, 0.14); color: var(--err); }
+.tp-task-title { font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tp-task-details { display: none; margin-top: 6px; }
+.tp-task.open .tp-task-details { display: block; }
+.tp-task.open .tp-task-title { -webkit-line-clamp: unset; }
+.tp-task-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-top: 6px; }
+.tp-task-text { white-space: pre-wrap; word-break: break-word; line-height: 1.45; background: #f7f4ef; padding: 6px 8px; border-radius: 6px; margin-top: 2px; }
+.tp-task-count { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.tp-task-msg { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.15); line-height: 1.4; }
+.tp-task-msg time { flex: none; font-size: 11px; color: var(--muted); }
+.tp-task-msg span { white-space: pre-wrap; word-break: break-word; }
+
+.team .person-row { cursor: pointer; }
+.team .person-row:hover { background: rgba(0, 0, 0, 0.06); }
+
+.tp-time { display: block; margin-top: 3px; font-size: 10.5px; line-height: 1.2; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+.tp-msg.user .tp-time { text-align: right; }
+.tp-msg.note .tp-time { display: inline; margin: 0 0 0 6px; }
+.tp-msg.note > div { display: inline; }
+.tp-queued { display: block; margin-top: 3px; font-size: 10px; color: var(--muted); }
+.tp-steer-seen { color: #34c77b; }
+.tp-steer-cancelled { color: #e5534b; }
+
+/* dark controls (override the light base styles above) */
+.task-panel .tp-tools select, .task-panel .tp-tools button, .task-panel .tp-form button, .task-panel .tp-form textarea {
+  background: rgba(255, 255, 255, 0.07); color: var(--ink); border: 1px solid var(--line);
+}
+.task-panel .tp-form button { background: #4f6bed; border-color: #4f6bed; color: #fff; }
+.task-panel .tp-tools select option { background: #11141c; color: var(--ink); }
+.task-panel .tp-tools .tp-fast[aria-pressed="true"] { color: #fbbf24; border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.12); }
+.task-panel .tp-tools .danger { color: #f87171; border-color: rgba(248, 113, 113, 0.45); }
+.task-panel .tp-tabs button.on { color: var(--ink); }
+.person-cards .ask-card { background: rgba(17, 20, 28, 0.96); color: var(--ink); border: 1px solid var(--line); }
+
+/* dark surfaces for the chat, task history and ask cards (base light styles above) */
+.task-panel .tp-msg.assistant { background: rgba(255, 255, 255, 0.06); color: var(--ink); }
+.task-panel .tp-msg.user { background: rgba(79, 107, 237, 0.28); color: var(--ink); }
+.task-panel .tp-task { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
+.task-panel .tp-task-title { color: var(--ink); }
+.task-panel .tp-task-text { background: rgba(0, 0, 0, 0.35); color: #d7dbe4; }
+.task-panel .tp-task-msg span { color: #d7dbe4; }
+.task-panel .tp-task-st { background: rgba(255, 255, 255, 0.08); }
+.task-panel .tp-task-st.done { background: rgba(34, 197, 94, 0.16); }
+.task-panel .tp-task-st.running { background: rgba(96, 165, 250, 0.18); }
+.task-panel .tp-task-st.error { background: rgba(239, 68, 68, 0.18); }
+.task-panel .tp-msg.note { background: transparent; color: var(--muted); }
+.ask-detail { background: rgba(0, 0, 0, 0.35) !important; color: #d7dbe4; }
+.ask-who { color: #fbbf24 !important; }
+.ask-buttons button, .ask-options button { background: rgba(255, 255, 255, 0.07); color: var(--ink); border-color: var(--line); }
+
+/* never wider than the screen */
+.task-panel { max-width: calc(100vw - 32px); }
+
+/* Panelin eni: sol kənardakı tutacaq (dartmaq, iki klik: geniş/dar) və ⤢ düyməsi */
+.tp-grip { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; touch-action: none; z-index: 1; }
+.tp-grip::after { content: ''; position: absolute; left: 4px; top: 50%; width: 2px; height: 44px; margin-top: -22px; border-radius: 2px; background: currentColor; opacity: 0.18; transition: opacity 0.15s; }
+.tp-grip:hover::after, .task-panel.resizing .tp-grip::after { opacity: 0.55; }
+.task-panel.resizing { user-select: none; }
+.tp-head .tp-widen { margin-left: auto; margin-right: 6px; }
+
+/* Agent cavablarında markdown (web/markdown.js) */
+.md { white-space: normal; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 8px; }
+.md h3, .md h4, .md h5, .md h6 { margin: 12px 0 6px; line-height: 1.3; font-weight: 700; }
+.md h3 { font-size: 17px; } .md h4 { font-size: 16px; } .md h5, .md h6 { font-size: 15px; }
+.md strong { font-weight: 700; }
+.md a { color: #7c9cff; text-decoration: underline; }
+.md code { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 4px; border-radius: 4px; background: rgba(127, 127, 127, 0.18); overflow-wrap: anywhere; }
+.md pre { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); overflow-x: auto; }
+.md pre code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.md hr { border: 0; border-top: 1px solid rgba(127, 127, 127, 0.3); margin: 10px 0; }
+.md blockquote { margin: 6px 0 8px; padding: 2px 0 2px 10px; border-left: 3px solid rgba(127, 127, 127, 0.4); opacity: 0.9; }
+.md .md-list { margin: 0 0 8px; }
+.md .md-li { display: flex; gap: 6px; padding-left: calc(var(--d, 0) * 16px); margin: 2px 0; }
+.md .md-mark { flex: none; min-width: 12px; opacity: 0.7; }
+.md .md-table { overflow-x: auto; margin: 6px 0 10px; }
+.md table { border-collapse: collapse; font-size: 14px; width: 100%; }
+.md th, .md td { border: 1px solid rgba(127, 127, 127, 0.3); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 80px; }
+.md th { background: rgba(127, 127, 127, 0.14); font-weight: 600; }
+
+/* ❓ / ✋ nişanı soruşanın başının üstündə (kart özü paneldə açılır) */
+.person-cards { flex-direction: row !important; }
+.ask-badge {
+  width: 30px; height: 30px; border-radius: 50%; padding: 0; cursor: pointer;
+  display: grid; place-items: center; font: 800 17px/1 system-ui, sans-serif; color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.9); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  animation: ask-bob 1.6s ease-in-out infinite;
+}
+.ask-badge.question { background: #e0a526; }
+.ask-badge.permission { background: #d9534f; }
+.ask-badge:hover { transform: scale(1.15); animation-play-state: paused; }
+/* bir neçə sual varsa bir nişan kifayətdir */
+.ask-badge.question ~ .ask-badge.question, .ask-badge.permission ~ .ask-badge.permission { display: none; }
+@keyframes ask-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
+
+/* sual kartı paneldə: tünd fon (əvvəl ağ fonda açıq mətn idi, oxunmurdu) */
+.task-panel .ask-card { background: rgba(255, 255, 255, 0.04); color: var(--ink); border: 1px solid rgba(251, 191, 36, 0.35); }
+.task-panel .ask-other { background: rgba(0, 0, 0, 0.3); color: var(--ink); }
+.task-panel .ask-other::placeholder { color: var(--muted); }
+.task-panel .ask-options .opt.on { background: var(--work); border-color: var(--work); color: #fff; }
+.task-panel .ask-buttons .yes { background: var(--ok); border-color: var(--ok); color: #fff; }
+
+/* attached images */
+.tp-attach { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; }
+.tp-attach-item { position: relative; }
+.tp-attach-item img { display: block; height: 56px; max-width: 110px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.15); }
+/* attached files (not images): a name chip instead of a thumbnail */
+.tp-file-chip { display: flex; align-items: center; gap: 6px; height: 56px; max-width: 220px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.06); font-size: 12px; box-sizing: border-box; }
+.tp-file-icon { font-size: 18px; flex: none; }
+.tp-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tp-file-size { opacity: 0.6; flex: none; }
+.tp-attach-item button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: none; background: #111; color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; }
+.task-panel .tp-form .tp-clip { background: transparent; border-color: rgba(255, 255, 255, 0.18); color: var(--ink); padding: 8px 9px; }
+.tp-imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.tp-imgs img { display: block; max-height: 120px; max-width: 100%; border-radius: 6px; }
+.tp-img-missing { font-size: 22px; }
+.tp-drop { outline: 2px dashed #4f6bed; outline-offset: -6px; }
+
+/* söhbətdə əvvəlki mesaja qayıtmaq: mesajın altındakı düymələr (üzərinə gələndə görünür) və təsdiq kartı */
+.tp-msg-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .15s; }
+.tp-msg.user:hover .tp-msg-actions, .tp-msg-actions:focus-within { opacity: 1; }
+.tp-msg-actions button { font: inherit; font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.tp-msg-actions button:hover { color: inherit; border-color: currentColor; }
+.tp-rewind-card { margin-top: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid #f59e0b; background: #fffbeb; white-space: normal; }
+.tp-rewind-title { font-weight: 600; margin-bottom: 4px; }
+.tp-rewind-text { font-size: 12px; margin-bottom: 4px; }
+.tp-rewind-warn { font-weight: 600; color: #b45309; }
+.task-panel .tp-rewind-warn { color: #fbbf24; }
+.tp-rewind-files { margin: 4px 0; padding-left: 16px; font-size: 11px; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+div.tp-rewind-files { padding-left: 0; font-family: inherit; }
+.tp-rewind-files .muted, .tp-rewind-files.muted { color: var(--muted); }
+.tp-rewind-hint { display: block; font-size: 10px; color: var(--muted); margin-top: 4px; }
+.tp-rewind-card .ask-buttons { flex-wrap: wrap; }
+.tp-rewind-card .ask-buttons button:disabled { opacity: .5; cursor: default; }
+
+/* əvvəlki mesaja qayıtmaq — tünd panel üçün */
+.task-panel .tp-rewind-card { background: rgba(245, 158, 11, 0.08); border-color: rgba(251, 191, 36, 0.45); color: var(--ink); }
+.task-panel .tp-msg-actions button { border-color: rgba(255, 255, 255, 0.16); color: var(--muted); }
+.task-panel .tp-msg-actions button:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.4); }
+
+/* ---------- bir işçinin söhbətləri (Claude-dakı kimi): nişanlar ---------- */
+.tp-convs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.tp-convs[hidden] { display: none; }
+.tp-conv {
+  flex: 0 0 auto; max-width: 190px; display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--muted);
+}
+.tp-conv span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-conv:hover { color: var(--ink); }
+.tp-conv.on { color: var(--ink); border-color: #4f6bed; background: rgba(79, 107, 237, 0.18); }
+.tp-conv-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #2f9e64); box-shadow: 0 0 6px var(--ok, #2f9e64); }
+.tp-conv-x { flex: 0 0 auto; opacity: 0.55; font-size: 11px; padding: 0 1px; }
+/* bu söhbətdə cavab gözləyən sual (?) və ya icazə (!) var */
+.tp-conv.asking { color: var(--ink); border-color: #e0a92e; }
+.tp-conv-ask {
+  flex: 0 0 auto; width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center;
+  font-style: normal; font-size: 10px; font-weight: 700; color: #1b1407; background: #f2b632;
+  animation: tp-conv-ask 1.4s ease-in-out infinite;
+}
+@keyframes tp-conv-ask { 50% { box-shadow: 0 0 0 4px rgba(242, 182, 50, 0.25); } }
+.tp-conv-x:hover { opacity: 1; color: var(--err); }
+
+/* arxa planda işləyən köməkçilər (Dayandır onları öldürmür, hər birinin öz ■ düyməsi var) */
+.tp-helpers { display: grid; gap: 4px; }
+.tp-helpers[hidden] { display: none; }
+.tp-helper {
+  display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 8px; border-radius: 8px;
+  background: rgba(47, 158, 100, 0.08); border: 1px solid rgba(47, 158, 100, 0.25);
+}
+.tp-helper b { flex: 0 0 auto; }
+.tp-helper span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.tp-helper-stop { flex: 0 0 auto; border: 0; background: none; color: var(--err); cursor: pointer; font-size: 12px; padding: 0 2px; }
+
+/* yazı qutusunun hündürlüyü: üstündəki xətti dartmaq */
+.tp-input-grip { height: 8px; margin: -4px 0 -2px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.tp-input-grip::before { content: ''; width: 42px; height: 3px; border-radius: 99px; background: var(--line); transition: background 0.15s; }
+.tp-input-grip:hover::before, .resizing-input .tp-input-grip::before { background: #4f6bed; }
+.resizing-input { user-select: none; }
+.tp-form textarea { min-height: 44px; }
+
+/* cavab bitəndə dəyişən fayllar */
+.tp-msg.changes { align-self: stretch; max-width: none; white-space: normal; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); padding: 8px 10px; }
+.tp-changes-head { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 4px; }
+.tp-add { color: #3fb27f; font-weight: 600; font-size: 14px; }
+.tp-del { color: #e5534b; font-weight: 600; font-size: 14px; }
+.tp-file { border-top: 1px solid var(--line); }
+.tp-file summary { display: flex; gap: 8px; align-items: center; cursor: pointer; padding: 5px 0; font-size: 14px; list-style: none; }
+.tp-file summary::-webkit-details-marker { display: none; }
+.tp-file summary::before { content: '▸'; color: var(--muted); width: 8px; }
+.tp-file[open] summary::before { content: '▾'; }
+.tp-file summary b { font-weight: 600; }
+.tp-file-dir { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.tp-file summary .tp-add { margin-left: auto; }
+.tp-file-new { font-size: 10px; padding: 0 6px; border-radius: 99px; background: rgba(63, 178, 127, 0.18); color: #3fb27f; }
+.tp-diff { font: 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; max-height: 420px; overflow-y: auto; border-radius: 6px; background: rgba(0, 0, 0, 0.25); margin-bottom: 6px; padding: 4px 0; }
+.tp-diff > div { display: flex; white-space: pre; min-width: max-content; padding-right: 8px; }
+.tp-diff i { font-style: normal; width: 18px; flex: 0 0 18px; text-align: center; color: var(--muted); user-select: none; }
+.tp-diff .add { background: rgba(63, 178, 127, 0.16); }
+.tp-diff .add i { color: #3fb27f; }
+.tp-diff .del { background: rgba(229, 83, 75, 0.16); }
+.tp-diff .del i { color: #e5534b; }
+.tp-diff .gap { color: var(--muted); padding-left: 8px; }
+
+/* ---------- ötürülmüş tapşırığın söhbəti (Rəhbərin sub-agent kimi verdiyi iş) ---------- */
+.task-panel .tp-log-head {
+  list-style: none; align-self: stretch; padding: 9px 10px; border-radius: 10px; font-size: 14px;
+  background: rgba(255, 255, 255, 0.05); border: 1px dashed rgba(255, 255, 255, 0.16); color: var(--ink);
+}
+.task-panel .tp-log-head small { display: block; margin-top: 5px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.task-panel .tp-log-back, .task-panel .tp-task-look {
+  font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 7px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.07); color: var(--ink); border: 1px solid var(--line);
+}
+.task-panel .tp-log-back { margin-top: 7px; }
+.task-panel .tp-task-look { margin-left: 4px; }
+.task-panel .tp-task-head time { margin-left: auto; }
+.task-panel .tp-msg.tools { align-self: flex-start; background: transparent; color: var(--muted); font-size: 12px; padding: 2px 10px; }
+.task-panel .tp-msg.tools summary { cursor: pointer; }
+.task-panel .tp-msg.tools div { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 0 1px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.task-panel .tp-msg.error { background: rgba(239, 68, 68, 0.12); }
+
+/* köhnə mesajları oxuyarkən gələn yeni cavab: söhbət yerində qalır, bu düymə ilə aşağı enmək olar */
+.task-panel .tp-jump {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 2;
+  font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #4f6bed; background: #4f6bed; color: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.task-panel .tp-jump[hidden] { display: none; }
+/* sub-agentə yazdığınız mesaj ötürənin söhbətində: kiçik qeyd, klik — işçinin paneli */
+.task-panel .tp-msg.tp-relay { font-size: 13px; cursor: pointer; max-width: 100%; text-align: center; }
+.task-panel .tp-msg.tp-relay:hover { color: var(--ink); }
+
+/* Menecerin şəxsi siyahısı */
+.tp-personal-h { list-style: none; margin: 8px 2px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.tp-personal .tp-task-head input { margin: 0; width: 15px; height: 15px; accent-color: var(--ok, #22c55e); cursor: pointer; }
+.tp-personal.done .tp-task-title { text-decoration: line-through; opacity: .6; }
+.tp-personal.late { border-color: rgba(239, 68, 68, 0.45); }
+.tp-personal-note { margin-top: 5px; white-space: pre-wrap; font-size: 13px; }
+/* Claude-un növbəti mesaj təklifi: boş yazı sahəsində boz, kursiv; Tab onu yazır */
+.task-panel .tp-form textarea.tp-suggest::placeholder { font-style: italic; color: var(--muted); opacity: 0.85; }

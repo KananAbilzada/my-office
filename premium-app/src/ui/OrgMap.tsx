@@ -1,0 +1,572 @@
+// Ofis xəritəsi: kim kimdir, kim kimə tabedir, kimin hansı qaydası və access-i var, kim indi işləyir.
+// Məlumat serverdən gəlir (POST /api/org → server/org.mjs) və fayllardan hər dəfə yenidən qurulur.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { AnimatePresence, motion } from 'motion/react';
+import { renderMarkdown } from '@office-web/markdown.js';
+import { openTasks } from '../myoffice/TaskBridge';
+import { LEAD } from '../myoffice/config';
+
+type Access = { label: string; detail: string; ok: boolean };
+type Section = { title: string; body: string };
+type Live = { convs?: number; working?: boolean; helpers?: number; current?: string | null; lastActive?: number | null; model?: string | null };
+type OrgNode = {
+  id: string; kind: 'owner' | 'boss' | 'assistant' | 'project' | 'lead' | 'worker';
+  name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
+  model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
+  rules: Section[]; limits: string[]; access: Access[]; live?: Live;
+  edit?: { description?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[] };
+};
+type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
+type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
+type OfficeSettings = { name: string; ownerName: string; bossName: string; design: string };
+type Org = { office: string; generated: number; defaults: { model: string; effort: string | null; chrome: boolean }; nodes: OrgNode[]; edges: OrgEdge[]; settings: OfficeSettings; templates: string[]; designs: string[] };
+
+export const useOrgMap = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({
+  open: typeof location !== 'undefined' && location.hash === '#org',
+  setOpen: (open) => {
+    set({ open });
+    // #org ilə birbaşa açmaq olur (əlfəcin), bağlananda hash təmizlənir
+    if (open && location.hash !== '#org') history.replaceState(null, '', '#org');
+    if (!open && location.hash === '#org') history.replaceState(null, '', location.pathname + location.search);
+  },
+}));
+
+const EDGE_STYLE: Record<EdgeKind, { color: string; dash?: string; name: string }> = {
+  command: { color: '#f5b544', name: 'Tapşırıq verir' },
+  assign: { color: '#7c9cff', name: 'assign_task (Rəhbər → layihə)' },
+  leads: { color: '#3ecf8e', name: 'Lead iş paylayır' },
+  member: { color: '#5b6478', name: 'Komanda üzvü' },
+  ask: { color: '#b48cff', dash: '3 4', name: 'ask_teammate (soruşa bilər)' },
+};
+const KIND_LABEL: Record<OrgNode['kind'], string> = {
+  owner: 'Sahib', boss: 'Rəhbər', assistant: 'Menecer', project: 'Layihə', lead: 'Team lead', worker: 'İşçi',
+};
+
+// ---------- yerləşdirmə ----------
+const W = 176, H = 66, GAP_X = 26, ROW = 128, PAD = 40;
+type Pos = { x: number; y: number };
+
+function layout(org: Org) {
+  const by = new Map(org.nodes.map((n) => [n.id, n]));
+  const projects = org.nodes.filter((n) => n.kind === 'project');
+  const pos = new Map<string, Pos>();
+  // hər layihə üçün sütun: lead yuxarıda, qalanları altında
+  const cols = projects.map((p) => {
+    const members = org.nodes.filter((n) => n.project === p.id);
+    const lead = members.find((n) => n.kind === 'lead');
+    const rest = members.filter((n) => n !== lead);
+    const rows: OrgNode[][] = lead ? [[lead], rest] : [rest];
+    const slots = Math.max(1, ...rows.map((r) => r.length));
+    return { p, rows: rows.filter((r) => r.length), slots };
+  });
+  const slotW = W + GAP_X;
+  const total = cols.reduce((a, c) => a + c.slots, 0) * slotW + (cols.length - 1) * 30;
+  const width = Math.max(total, 3 * slotW + 220) + PAD * 2;
+  let x0 = (width - total) / 2;
+  const yP = PAD + ROW * 2;
+  for (const c of cols) {
+    const colW = c.slots * slotW;
+    const cx = x0 + colW / 2;
+    pos.set(c.p.id, { x: cx, y: yP });
+    c.rows.forEach((r, i) => {
+      const rw = r.length * slotW;
+      r.forEach((n, j) => pos.set(n.id, { x: cx - rw / 2 + slotW * j + slotW / 2, y: yP + ROW * (i + 1) }));
+    });
+    x0 += colW + 30;
+  }
+  const mid = width / 2;
+  pos.set('user', { x: mid, y: PAD + H / 2 });
+  pos.set('rehber', { x: mid, y: PAD + ROW });
+  const maxY = Math.max(...[...pos.values()].map((p) => p.y));
+  return { pos, width, height: maxY + H / 2 + PAD + 30, by };
+}
+
+function edgePath(a: Pos, b: Pos, kind: EdgeKind) {
+  if (kind === 'ask') {
+    // eyni sırada: aşağıdan qövs; fərqli sırada: yan tərəfdən
+    const y1 = a.y + H / 2, y2 = b.y + H / 2;
+    const dip = Math.max(y1, y2) + 24 + Math.abs(a.x - b.x) * 0.12;
+    return `M${a.x},${y1} C${a.x},${dip} ${b.x},${dip} ${b.x},${y2}`;
+  }
+  if (Math.abs(a.y - b.y) < 4) {
+    const [l, r] = a.x < b.x ? [a, b] : [b, a];
+    return `M${l.x + W / 2},${l.y} L${r.x - W / 2},${r.y}`;
+  }
+  const y1 = a.y + H / 2, y2 = b.y - H / 2, my = (y1 + y2) / 2;
+  return `M${a.x},${y1} C${a.x},${my} ${b.x},${my} ${b.x},${y2}`;
+}
+
+const ago = (t?: number | null) => {
+  if (!t) return 'hələ işləməyib';
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'indicə';
+  if (s < 3600) return `${Math.round(s / 60)} dəq əvvəl`;
+  if (s < 86400) return `${Math.round(s / 3600)} saat əvvəl`;
+  return `${Math.round(s / 86400)} gün əvvəl`;
+};
+
+async function post<T = { ok: boolean }>(url: string, body: unknown = {}): Promise<T> {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-office-ui': '1' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+  return data as T;
+}
+let fresh = false; // redaktədən sonrakı ilk oxunuş: server layihələri dərhal yenidən oxusun
+const fetchOrg = () => { const f = fresh; fresh = false; return post<Org>('/api/org', f ? { fresh: 1 } : {}); };
+
+// ---------- komponent ----------
+export function OrgMap() {
+  const { open, setOpen } = useOrgMap();
+  const [org, setOrg] = useState<Org | null>(null);
+  const [err, setErr] = useState('');
+  const [sel, setSel] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const [showAsk, setShowAsk] = useState(false);
+  const reloadRef = useRef<() => void>(() => {});
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const load = () => fetchOrg().then((o) => { if (alive) { setOrg(o); setErr(''); } }).catch((e) => alive && setErr(String(e.message ?? e)));
+    reloadRef.current = load;
+    load();
+    const t = setInterval(load, 4000); // canlı vəziyyət (kim işləyir)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') (sel ? setSel(null) : setOpen(false)); };
+    window.addEventListener('keydown', onKey);
+    return () => { alive = false; clearInterval(t); window.removeEventListener('keydown', onKey); };
+  }, [open, sel, setOpen]);
+
+  useEffect(() => {
+    const onHash = () => setOpen(location.hash === '#org');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [setOpen]);
+
+  const L = useMemo(() => (org ? layout(org) : null), [org]);
+  const focus = hover ?? sel;
+  const linked = useMemo(() => {
+    const s = new Set<string>();
+    if (!org || !focus) return s;
+    s.add(focus);
+    for (const e of org.edges) {
+      if (e.kind === 'ask' && !showAsk) continue;
+      if (e.from === focus) s.add(e.to);
+      if (e.to === focus) s.add(e.from);
+    }
+    return s;
+  }, [org, focus, showAsk]);
+
+  const edges = useMemo(() => {
+    if (!org) return [];
+    const ledBy = new Set(org.edges.filter((e) => e.kind === 'leads').map((e) => e.to));
+    return org.edges.filter((e) => (e.kind === 'ask' ? showAsk : !(e.kind === 'member' && ledBy.has(e.to))));
+  }, [org, showAsk]);
+
+  const node = org?.nodes.find((n) => n.id === sel) ?? null;
+  const working = org?.nodes.filter((n) => (n.kind === 'worker' || n.kind === 'lead' || n.kind === 'boss' || n.kind === 'assistant') && n.live?.working) ?? [];
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          className="pointer-events-auto fixed inset-0 z-[60] flex flex-col bg-[#07090f]/92 backdrop-blur-md">
+          {/* başlıq */}
+          <div className="flex items-center gap-3 border-b border-line px-5 py-3">
+            <div className="text-[16px] font-semibold">🕸 Ofis xəritəsi</div>
+            <div className="text-[12px] text-muted">{org?.office} · kim kimə tabedir, qaydalar, access · fayllardan canlı qurulur</div>
+            <div className="ml-auto flex items-center gap-2 text-[12px]">
+              <span className={`rounded-full px-2.5 py-1 ${working.length ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/6 text-muted'}`}>
+                {working.length ? `● İşləyir: ${working.map((n) => n.name).join(', ')}` : 'Hamı boşdur'}
+              </span>
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/6 px-2.5 py-1 hover:bg-white/10">
+                <input type="checkbox" checked={showAsk} onChange={(e) => setShowAsk(e.target.checked)} /> ask_teammate xətləri
+              </label>
+              <button onClick={() => setAdding(true)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Yeni layihə (otaq) yarat">＋ Layihə</button>
+              <button onClick={() => setOpen(false)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Esc">✕ Bağla</button>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1">
+            {/* qraf */}
+            <div className="relative min-w-0 flex-1 overflow-auto" onClick={() => setSel(null)}>
+              {err && <div className="m-6 text-[13px] text-rose-300">Xəritə yüklənmədi: {err}</div>}
+              {!org && !err && <div className="m-6 text-[13px] text-muted">Yüklənir…</div>}
+              {org && L && (
+                <svg viewBox={`0 0 ${L.width} ${L.height}`} className="mx-auto block h-auto w-full min-w-[760px] max-w-[1500px]" style={{ maxHeight: 'calc(100vh - 140px)' }}>
+                  <defs>
+                    {Object.entries(EDGE_STYLE).map(([k, s]) => (
+                      <marker key={k} id={`arr-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                        <path d="M0,0 L10,5 L0,10 z" fill={s.color} />
+                      </marker>
+                    ))}
+                  </defs>
+                  {edges.map((e, i) => {
+                    const a = L.pos.get(e.from), b = L.pos.get(e.to);
+                    if (!a || !b) return null;
+                    const st = EDGE_STYLE[e.kind];
+                    const on = !focus || (linked.has(e.from) && linked.has(e.to) && (e.from === focus || e.to === focus));
+                    const d = edgePath(a, b, e.kind);
+                    return (
+                      <g key={i} opacity={on ? 1 : 0.12}>
+                        <path d={d} fill="none" stroke={st.color} strokeWidth={on && focus ? 2.4 : 1.6} strokeDasharray={st.dash}
+                          markerEnd={e.kind === 'member' ? undefined : `url(#arr-${e.kind})`} />
+                        {e.label && e.kind !== 'ask' && e.kind !== 'leads' && (
+                          <text x={(a.x + b.x) / 2 + (a.y === b.y ? 0 : 6)} y={a.y === b.y ? a.y - 10 : (a.y + H / 2 + b.y - H / 2) / 2}
+                            fontSize="11" fill={st.color} textAnchor={a.y === b.y ? 'middle' : 'start'}>{e.label}</text>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {org.nodes.map((n) => {
+                    const p = L.pos.get(n.id);
+                    if (!p) return null;
+                    const dim = focus && !linked.has(n.id);
+                    const isSel = sel === n.id;
+                    const isProject = n.kind === 'project';
+                    return (
+                      <g key={n.id} transform={`translate(${p.x - W / 2},${p.y - H / 2})`} opacity={dim ? 0.3 : 1}
+                        className="cursor-pointer" onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)}
+                        onClick={(ev) => { ev.stopPropagation(); setSel(n.id); }}>
+                        <rect width={W} height={H} rx={isProject ? 10 : 14}
+                          fill={isProject ? (n.disconnected ? '#151821' : '#121a2e') : '#121520'}
+                          stroke={isSel ? '#ffffff' : n.live?.working ? '#3ecf8e' : isProject ? '#2c3b63' : '#262b38'}
+                          strokeWidth={isSel ? 2 : 1.3} strokeDasharray={n.disconnected ? '5 4' : undefined} />
+                        {!isProject && (
+                          <>
+                            <circle cx={30} cy={H / 2} r={17} fill={n.color} />
+                            <text x={30} y={H / 2 + 5} textAnchor="middle" fontSize="14" fontWeight="700" fill="#fff">{n.name.replace(/^Mr\.\s*/, '').slice(0, 1)}</text>
+                          </>
+                        )}
+                        {isProject && <text x={14} y={H / 2 + 6} fontSize="18">{n.disconnected ? '⛔' : '🏢'}</text>}
+                        <text x={56} y={26} fontSize="13.5" fontWeight="600" fill="#e9edf5">{n.name}</text>
+                        <text x={56} y={44} fontSize="10.5" fill="#8b93a7">{(n.kind === 'lead' ? '★ ' : '') + (n.role.length > 19 ? n.role.slice(0, 18) + '…' : n.role)}</text>
+                        <text x={56} y={58} fontSize="9.5" fill="#5f6779">{KIND_LABEL[n.kind]}</text>
+                        {n.live?.working && (
+                          <circle cx={W - 14} cy={14} r={5} fill="#3ecf8e">
+                            <animate attributeName="opacity" values="1;0.3;1" dur="1.4s" repeatCount="indefinite" />
+                          </circle>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              )}
+              {/* legend */}
+              <div className="pointer-events-none absolute bottom-3 left-4 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-black/40 px-3 py-2 text-[11px] text-muted">
+                {Object.entries(EDGE_STYLE).filter(([k]) => k !== 'ask' || showAsk).map(([k, s]) => (
+                  <span key={k} className="flex items-center gap-1.5">
+                    <svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} /></svg>{s.name}
+                  </span>
+                ))}
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> indi işləyir</span>
+              </div>
+            </div>
+
+            {/* detal paneli */}
+            <AnimatePresence>
+              {adding && !node && <AddProject onDone={(id) => { setAdding(false); fresh = true; reloadRef.current(); if (id) setTimeout(() => setSel(`p:${id}`), 300); }} />}
+              {node && org && <Detail key={node.id} node={node} org={org} reload={() => reloadRef.current()} onPick={setSel} onClose={() => setSel(null)} onChat={() => {
+                setOpen(false);
+                if (node.id === 'rehber') openTasks(LEAD);
+                else if (node.agent && node.project) openTasks(`${node.project.slice(2)}:${node.agent}`);
+              }} />}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode; org: Org; reload: () => void; onPick: (id: string) => void; onClose: () => void; onChat: () => void }) {
+  const [tab, setTab] = useState<'access' | 'rules'>('access');
+  const [editing, setEditing] = useState(false);
+  const editable = node.kind === 'worker' || node.kind === 'lead' || (node.kind === 'project' && !node.disconnected) || node.kind === 'owner' || node.kind === 'boss' || node.kind === 'assistant';
+  const done = (removed = false) => { setEditing(false); fresh = true; reload(); if (removed) onClose(); };
+  const name = (id: string) => org.nodes.find((n) => n.id === id)?.name ?? id;
+  const ins = org.edges.filter((e) => e.to === node.id && e.kind !== 'ask' && e.kind !== 'member');
+  const outs = org.edges.filter((e) => e.from === node.id && e.kind !== 'ask' && e.kind !== 'member');
+  const asks = org.edges.filter((e) => e.from === node.id && e.kind === 'ask');
+  const members = org.nodes.filter((n) => n.project === node.id);
+  const parent = org.edges.find((e) => e.to === node.id && (e.kind === 'leads' || e.kind === 'member' || e.kind === 'assign' || e.kind === 'command'));
+  const canChat = node.kind === 'boss' || node.kind === 'assistant' || node.kind === 'worker' || node.kind === 'lead';
+  const live = node.live;
+
+  return (
+    <motion.aside initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }}
+      className="flex w-[440px] shrink-0 flex-col border-l border-line bg-[#0b0e16]">
+      <div className="flex items-start gap-3 border-b border-line p-4">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[18px] font-bold" style={{ background: node.kind === 'project' ? '#1c2a4d' : node.color }}>
+          {node.kind === 'project' ? '🏢' : node.name.replace(/^Mr\.\s*/, '').slice(0, 1)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[16px] font-semibold">{node.name}</div>
+          <div className="text-[12px] text-muted">{KIND_LABEL[node.kind]} · {node.role}</div>
+          {parent && <div className="mt-0.5 text-[11.5px] text-muted">Tabedir: <button className="text-accent hover:underline" onClick={() => onPick(parent.from)}>{name(parent.from)}</button></div>}
+        </div>
+        {editable && !editing && <button onClick={() => setEditing(true)} className="rounded-md bg-white/8 px-2 py-0.5 text-[12px] font-semibold hover:bg-white/14" title="Qaydaları, qadağaları, adları dəyiş">✏️ Redaktə</button>}
+        <button onClick={onClose} className="rounded-md px-2 text-muted hover:bg-white/8 hover:text-ink">✕</button>
+      </div>
+
+      {editing ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]">
+          {(node.kind === 'worker' || node.kind === 'lead') && <AgentEditor node={node} onDone={done} />}
+          {node.kind === 'project' && <ProjectEditor node={node} org={org} onDone={done} />}
+          {(node.kind === 'owner' || node.kind === 'boss' || node.kind === 'assistant') && <OfficeEditor org={org} onDone={done} />}
+        </div>
+      ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px] leading-relaxed">
+        {node.summary && <p className="mb-3 text-ink/90">{node.summary}</p>}
+
+        <div className="mb-3 flex flex-wrap gap-1.5 text-[11px]">
+          {node.model && <span className="rounded-md bg-white/6 px-2 py-0.5">Model: {live?.model ?? node.model}{node.effort ? ` · ${node.effort}` : ''}</span>}
+          {node.dir && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.dir}</span>}
+          {node.path && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.path}</span>}
+          {node.rulesFile && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono text-muted">{node.rulesFile}</span>}
+        </div>
+
+        {live && canChat && (
+          <div className={`mb-3 rounded-lg px-3 py-2 ${live.working ? 'bg-emerald-500/10 text-emerald-200' : 'bg-white/4 text-muted'}`}>
+            {live.working ? <>● İşləyir{live.current ? `: ${live.current}` : ''}{live.helpers ? ` · ${live.helpers} köməkçi` : ''}</> : <>Boşdur · son aktivlik {ago(live.lastActive)}</>}
+            <span className="text-muted"> · {live.convs ?? 0} söhbət</span>
+          </div>
+        )}
+
+        {/* əlaqələr */}
+        {(ins.length > 0 || outs.length > 0 || asks.length > 0 || members.length > 0) && (
+          <div className="mb-3 rounded-lg border border-line p-3">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Əlaqələr</div>
+            {ins.map((e, i) => <Rel key={`i${i}`} color={EDGE_STYLE[e.kind].color} text={`${name(e.from)} → ${EDGE_STYLE[e.kind].name.toLowerCase()}`} onClick={() => onPick(e.from)} />)}
+            {outs.map((e, i) => <Rel key={`o${i}`} color={EDGE_STYLE[e.kind].color} text={`${EDGE_STYLE[e.kind].name} → ${name(e.to)}`} onClick={() => onPick(e.to)} />)}
+            {members.length > 0 && <div className="mt-1">Komanda: {members.map((m, i) => <span key={m.id}>{i ? ', ' : ''}<button className="text-accent hover:underline" onClick={() => onPick(m.id)}>{m.name}{m.kind === 'lead' ? ' ★' : ''}</button></span>)}</div>}
+            {asks.length > 0 && <div className="mt-1 text-muted">ask_teammate ilə soruşa bilər: {asks.map((e) => name(e.to)).join(', ')}</div>}
+          </div>
+        )}
+
+        {/* qadağalar */}
+        {node.limits.length > 0 && (
+          <div className="mb-3 rounded-lg border border-rose-500/25 bg-rose-500/5 p-3">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-300">Qadağalar / sərhədlər</div>
+            <ul className="list-disc space-y-1 pl-4">{node.limits.map((l, i) => <li key={i} dangerouslySetInnerHTML={{ __html: inlineMd(l) }} />)}</ul>
+          </div>
+        )}
+
+        {(node.access.length > 0 || node.rules.length > 0) && (
+          <div className="mb-2 flex gap-1 rounded-lg bg-white/4 p-1">
+            {(['access', 'rules'] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={`flex-1 rounded-md py-1 text-[12px] font-semibold ${tab === t ? 'bg-white/12' : 'text-muted hover:bg-white/6'}`}>
+                {t === 'access' ? `Access (${node.access.length})` : `Qaydalar (${node.rules.length})`}
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === 'access' && (
+          <ul className="space-y-1.5">
+            {node.access.map((a, i) => (
+              <li key={i} className="flex gap-2 rounded-md bg-white/3 px-2.5 py-1.5">
+                <span className={a.ok ? 'text-emerald-400' : 'text-rose-400'}>{a.ok ? '✔' : '✖'}</span>
+                <div><div className="font-semibold">{a.label}</div><div className="text-[11.5px] text-muted">{a.detail}</div></div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {tab === 'rules' && (
+          <div className="space-y-1.5">
+            {node.rules.length === 0 && <div className="text-muted">Yazılı qayda yoxdur.</div>}
+            {node.rules.map((s, i) => (
+              <details key={i} open={node.rules.length <= 3} className="rounded-md bg-white/3 px-2.5 py-1.5">
+                <summary className="cursor-pointer font-semibold">{s.title}</summary>
+                <div className="md mt-1.5 text-[12px] text-ink/85" dangerouslySetInnerHTML={{ __html: renderMarkdown(s.body) }} />
+              </details>
+            ))}
+          </div>
+        )}
+      </div>
+      )}
+
+      {canChat && !editing && (
+        <div className="border-t border-line p-3">
+          <button onClick={onChat} className="w-full rounded-lg bg-accent py-2 text-[13px] font-semibold text-slate-950 hover:brightness-110">💬 {node.name} ilə söhbəti aç</button>
+        </div>
+      )}
+    </motion.aside>
+  );
+}
+
+function Rel({ color, text, onClick }: { color: string; text: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-white/5">
+      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />{text}
+    </button>
+  );
+}
+
+// qadağa sətirlərində `kod` və **qalın** üçün kiçik, təhlükəsiz çevirmə
+const inlineMd = (s: string) => renderMarkdown(s).replace(/^<p>|<\/p>$/g, '');
+
+/** TopBar düyməsi */
+export function OrgMapButton() {
+  const setOpen = useOrgMap((s) => s.setOpen);
+  return (
+    <button onClick={() => setOpen(true)} className="panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold hover:bg-white/8" title="Ofis xəritəsi: kim kimə tabedir, qaydalar, access">
+      🕸 Xəritə
+    </button>
+  );
+}
+
+// ---------- redaktə (fayllara yazılır: server/orgedit.mjs) ----------
+const field = 'w-full rounded-md border border-line bg-black/30 px-2 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent/60';
+const label = 'mb-1 mt-3 block text-[11px] font-semibold uppercase tracking-wider text-muted';
+const btn = 'rounded-md px-3 py-1.5 text-[12.5px] font-semibold';
+
+function useSave(onDone: (removed?: boolean) => void) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const run = async (fn: () => Promise<unknown>, removed = false) => {
+    setBusy(true); setErr('');
+    try { await fn(); onDone(removed); } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+  };
+  return { busy, err, run };
+}
+
+function Buttons({ busy, err, onSave, onCancel, extra }: { busy: boolean; err: string; onSave: () => void; onCancel: () => void; extra?: React.ReactNode }) {
+  return (
+    <div className="sticky bottom-0 -mx-4 mt-4 border-t border-line bg-[#0b0e16] px-4 pt-3">
+      {err && <div className="mb-2 text-rose-300">{err}</div>}
+      <div className="flex items-center gap-2">
+        <button disabled={busy} onClick={onSave} className={`${btn} bg-accent text-slate-950 hover:brightness-110 disabled:opacity-50`}>{busy ? 'Yazılır…' : '💾 Yadda saxla'}</button>
+        <button disabled={busy} onClick={onCancel} className={`${btn} bg-white/8 hover:bg-white/14`}>Ləğv et</button>
+        <div className="ml-auto">{extra}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Siyahı redaktoru: hər sətir ayrıca (qadağalar, yönləndirmə qaydaları) */
+function Lines({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  return (
+    <div className="space-y-1.5">
+      {value.map((l, i) => (
+        <div key={i} className="flex gap-1.5">
+          <input className={field} value={l} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Sil">✕</button>
+        </div>
+      ))}
+      <button onClick={() => onChange([...value, ''])} className="text-[12px] text-accent hover:underline">＋ {placeholder}</button>
+    </div>
+  );
+}
+
+function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
+  const [name, setName] = useState(node.name);
+  const [role, setRole] = useState(node.role);
+  const [description, setDescription] = useState(node.edit?.description ?? '');
+  const [limits, setLimits] = useState<string[]>(node.edit?.limits ?? []);
+  const [sections, setSections] = useState(node.edit?.sections ?? []);
+  const { busy, err, run } = useSave(onDone);
+  const project = node.project!.slice(2);
+  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, limits: limits.filter((l) => l.trim()), sections } }));
+  const remove = () => { if (confirm(`${node.name} ofisdən çıxarılsın? Qayda faylı agents/.removed qovluğunda saxlanılır.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-2">
+        <div><span className={label}>Ad</span><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <div><span className={label}>Vəzifə</span><input className={field} value={role} onChange={(e) => setRole(e.target.value)} /></div>
+      </div>
+      <span className={label}>Təsvir — Rəhbər bu agentə nə vaxt iş verir</span>
+      <textarea className={`${field} h-20`} value={description} onChange={(e) => setDescription(e.target.value)} />
+      <span className={`${label} !text-rose-300`}>Qadağalar — heç vaxt etməməli olduğu şeylər</span>
+      <Lines value={limits} onChange={setLimits} placeholder="Qadağa əlavə et" />
+      <span className={label}>Qaydalar</span>
+      <div className="space-y-2">
+        {sections.map((s, i) => (
+          <div key={i} className="rounded-md border border-line p-2">
+            <div className="mb-1.5 flex gap-1.5">
+              <input className={field} placeholder={s.title === null ? 'Giriş (başlıqsız)' : 'Bölmənin başlığı'} value={s.title ?? ''} disabled={s.title === null}
+                onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
+              <button onClick={() => setSections(sections.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Bölməni sil">✕</button>
+            </div>
+            <textarea className={`${field} h-28 font-mono text-[11.5px]`} value={s.body} onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
+          </div>
+        ))}
+        <button onClick={() => setSections([...sections, { title: 'Yeni bölmə', body: '' }])} className="text-[12px] text-accent hover:underline">＋ Bölmə əlavə et</button>
+      </div>
+      <p className="mt-3 text-[11.5px] text-muted">Dəyişiklik agentin faylına yazılır ({node.rulesFile}) və növbəti yeni söhbətdə tətbiq olunur.</p>
+      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} extra={<button onClick={remove} className={`${btn} text-rose-300 hover:bg-rose-500/15`}>🗑 Sil</button>} />
+    </div>
+  );
+}
+
+function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone: (removed?: boolean) => void }) {
+  const [routing, setRouting] = useState<string[]>(node.edit?.routing ?? []);
+  const [a, setA] = useState({ name: '', role: '', template: 'generic', dir: '', description: '' });
+  const { busy, err, run } = useSave(onDone);
+  const id = node.edit?.id ?? node.id.slice(2);
+  const save = () => run(async () => {
+    await post('/api/org/routing', { project: id, room: node.name, lines: routing.filter((l) => l.trim()) });
+    if (a.name.trim()) await post('/api/org/agent/add', { project: id, ...a, teamLead: a.template === 'lead' });
+  });
+  const set = (k: keyof typeof a) => (e: { target: { value: string } }) => setA({ ...a, [k]: e.target.value });
+  return (
+    <div>
+      <span className={label}>Rəhbər bu layihəyə işi necə yönləndirir</span>
+      <p className="mb-2 text-[11.5px] text-muted">Məs.: "yalnız iOS → `ios`". Agentin id-si dırnaqda.</p>
+      <Lines value={routing} onChange={setRouting} placeholder="Qayda əlavə et" />
+      <div className="mt-5 rounded-lg border border-accent/30 bg-accent/5 p-3">
+        <div className="font-semibold">＋ Yeni agent</div>
+        <div className="grid grid-cols-2 gap-2">
+          <div><span className={label}>Ad</span><input className={field} placeholder="Ada" value={a.name} onChange={set('name')} /></div>
+          <div><span className={label}>Vəzifə</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
+          <div><span className={label}>Şablon</span>
+            <select className={field} value={a.template} onChange={set('template')}>{org.templates.map((t) => <option key={t} value={t}>{t === 'lead' ? 'lead ★' : t}</option>)}</select></div>
+          <div><span className={label}>İş qovluğu</span><input className={field} placeholder="(bütün layihə)" value={a.dir} onChange={set('dir')} /></div>
+        </div>
+        <span className={label}>Təsvir — nə vaxt ona iş verilsin</span>
+        <textarea className={`${field} h-16`} value={a.description} onChange={set('description')} />
+      </div>
+      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} />
+    </div>
+  );
+}
+
+function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) => void }) {
+  const [s, setS] = useState(org.settings);
+  const { busy, err, run } = useSave(onDone);
+  const set = (k: keyof OfficeSettings) => (e: { target: { value: string } }) => setS({ ...s, [k]: e.target.value });
+  return (
+    <div>
+      <span className={label}>Ofisin adı</span><input className={field} value={s.name} onChange={set('name')} />
+      <span className={label}>Sizin adınız</span><input className={field} value={s.ownerName} onChange={set('ownerName')} />
+      <span className={label}>Rəhbərin adı</span><input className={field} value={s.bossName} onChange={set('bossName')} />
+      <span className={label}>Dizayn</span>
+      <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>
+      <p className="mt-3 text-[11.5px] text-muted">Adlar və dizayn səhifə yenilənəndən sonra görünür. Rəhbərin qaydaları: office/rehber.md.</p>
+      <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/office', { patch: s }))} onCancel={() => onDone()} />
+    </div>
+  );
+}
+
+function AddProject({ onDone }: { onDone: (id?: string) => void }) {
+  const [room, setRoom] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { const r = await post<{ id: string }>('/api/org/project/add', { room }); onDone(r.id); } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+  };
+  return (
+    <motion.aside initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} className="w-[440px] shrink-0 border-l border-line bg-[#0b0e16] p-4 text-[12.5px]">
+      <div className="text-[16px] font-semibold">＋ Yeni layihə (otaq)</div>
+      <span className={label}>Otağın adı</span>
+      <input autoFocus className={field} placeholder="Mobile App" value={room} onChange={(e) => setRoom(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <p className="mt-3 text-muted">Otaq yaranandan sonra onu xəritədə seçib "✏️ Redaktə" ilə agent əlavə edin. Layihənin qovluğunu kompüterinizdəki koda qoşmaq üçün terminalda: <code>npm run office</code> → "Add a project", və ya <code>npm run connect -- &lt;id&gt; "/qovluq" --room "Ad"</code>.</p>
+      {err && <div className="mt-2 text-rose-300">{err}</div>}
+      <div className="mt-4 flex gap-2">
+        <button disabled={busy || !room.trim()} onClick={save} className={`${btn} bg-accent text-slate-950 disabled:opacity-50`}>Yarat</button>
+        <button onClick={() => onDone()} className={`${btn} bg-white/8 hover:bg-white/14`}>Ləğv et</button>
+      </div>
+    </motion.aside>
+  );
+}

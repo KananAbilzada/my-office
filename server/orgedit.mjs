@@ -1,0 +1,232 @@
+// Ofisi dəyişmək: layihə və agent əlavə/silmək, agentin təsvirini, qaydalarını və qadağalarını yazmaq.
+// Həm `npm run office` menyusu (scripts/office.mjs), həm də ofis xəritəsi (/api/org/...) bunu işlədir,
+// ona görə dəyişiklik hər iki yoldan eyni fayllara eyni cür düşür:
+//   projects/<layihə>/project.json      otaq adı, işçilər (ad, vəzifə, rəng, qovluq)
+//   projects/<layihə>/agents/<agent>.md agentin təsviri (frontmatter) və qaydaları (## bölmələr)
+//   office.json                          ofisin adı, Rəhbərin və köməkçinin adı, dizayn, otaqlar
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT, PROJECTS, agentsDir, projectFile, projectDir } from './lib.mjs';
+
+export const OFFICE_FILE = path.join(ROOT, 'office.json');
+export const TEMPLATES = path.join(ROOT, 'templates', 'agents');
+const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const RESERVED = new Set(['office', 'main', 'menecer']);
+const SHIRTS = ['#e8684a', '#3b82c4', '#b05cc2', '#2f9e64', '#d4a017', '#c2566b', '#4aa3a2', '#7c6cf0', '#e08a3c'];
+const SKINS = ['#ecbd96', '#f6cfae', '#d6a07a', '#a56d4a', '#c8956b'];
+const HAIRS = ['#3a2a20', '#6b4a32', '#1d1a1a', '#8e4a2c', '#d8b46a'];
+const MODELS = ['Developer_Male_01', 'Developer_Female_01', 'Developer_Male_02', 'Developer_Female_02', 'Business_Male_02', 'Business_Female_02'];
+
+const fail = (msg) => { throw new Error(msg); };
+const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const writeJson = (f, data) => fs.writeFileSync(f, JSON.stringify(data, null, 2) + '\n');
+const pick = (list, i) => list[i % list.length];
+const clean = (s, max = 400) => String(s ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
+const oneLine = (s, max = 400) => clean(s, max).replace(/\s*\n\s*/g, ' ');
+
+export function slug(text) {
+  return String(text ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/ə/g, 'e').replace(/ı/g, 'i').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+}
+const checkId = (id, what) => {
+  if (!ID.test(id ?? '')) fail(`${what}: only lowercase letters, digits, - and _ (got "${id}")`);
+  if (RESERVED.has(id)) fail(`${what}: "${id}" is reserved, pick another`);
+  return id;
+};
+
+// ---------- office.json ----------
+export function readOffice() {
+  try { return readJson(OFFICE_FILE); } catch { return {}; }
+}
+export function updateOffice(patch) {
+  const o = readOffice();
+  for (const k of ['name', 'ownerName', 'bossName', 'design', 'timezone']) {
+    if (patch[k] === undefined) continue;
+    const v = oneLine(patch[k], 60);
+    if (!v) delete o[k]; else o[k] = v;
+  }
+  if (o.design && !/^[\w-]{1,40}$/.test(o.design)) fail('design: letters, digits, - and _ only');
+  writeJson(OFFICE_FILE, o);
+  return o;
+}
+export function listDesigns() {
+  try { return fs.readdirSync(path.join(ROOT, 'designs')).filter((d) => fs.statSync(path.join(ROOT, 'designs', d)).isDirectory()); } catch { return []; }
+}
+
+// ---------- agent .md ----------
+/** text → { fm: [[key, value]...], sections: [{ title, body }] } — "title: null" is the intro before the first heading */
+export function parseAgent(text) {
+  const m = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n?/);
+  const fm = [];
+  if (m) for (const line of m[1].split('\n')) {
+    const kv = line.match(/^(\w[\w-]*):\s*(.*)$/);
+    if (kv) fm.push([kv[1], kv[2]]);
+  }
+  const body = m ? text.slice(m[0].length) : text;
+  const sections = [];
+  let cur = { title: null, lines: [] };
+  for (const line of body.split('\n')) {
+    const h = line.match(/^##\s+(.+)$/);
+    if (h) { sections.push(cur); cur = { title: h[1].trim(), lines: [] }; continue; }
+    cur.lines.push(line);
+  }
+  sections.push(cur);
+  return { fm, sections: sections.map((s) => ({ title: s.title, body: s.lines.join('\n').trim() })).filter((s) => s.title || s.body) };
+}
+export function formatAgent({ fm, sections }) {
+  const head = fm.map(([k, v]) => `${k}: ${v}`).join('\n');
+  const parts = sections.map((s) => (s.title ? `## ${s.title}\n${s.body}`.trim() : s.body.trim())).filter(Boolean);
+  return `---\n${head}\n---\n\n${parts.join('\n\n')}\n`;
+}
+const fmGet = (fm, k) => fm.find(([key]) => key === k)?.[1];
+const fmSet = (fm, k, v) => { const e = fm.find(([key]) => key === k); if (e) e[1] = v; else fm.push([k, v]); };
+export const isLimitsTitle = (t) => /sərhəd|qadağ|limit|boundar|forbid|never/i.test(t ?? '');
+
+const agentFile = (project, agent) => path.join(agentsDir(project), `${agent}.md`);
+function readProject(project) {
+  checkId(project, 'Project');
+  if (!fs.existsSync(projectFile(project))) fail(`No such project: ${project}`);
+  return readJson(projectFile(project));
+}
+
+/**
+ * Agentin təsvirini, adını/vəzifəsini, qaydalarını və qadağalarını dəyişir.
+ * patch: { name?, role?, description?, limits?: string[], sections?: [{ title, body }] }
+ * sections verilibsə, qadağa bölməsindən başqa bütün bölmələri əvəz edir; limits — qadağa bölməsinin bəndləri.
+ */
+export function updateAgent(project, agent, patch) {
+  checkId(agent, 'Agent');
+  const pj = readProject(project);
+  const person = (pj.people ?? []).find((p) => p.agent === agent);
+  if (!person) fail(`No agent "${agent}" in ${project}`);
+  const file = agentFile(project, agent);
+  const doc = parseAgent(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : `---\nname: ${agent}\n---\n`);
+
+  if (patch.name !== undefined) person.name = oneLine(patch.name, 40) || person.name;
+  if (patch.role !== undefined) person.role = oneLine(patch.role, 60) || person.role;
+  if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 600));
+  if (patch.model !== undefined) fmSet(doc.fm, 'model', /^[\w.\-[\]]{1,60}$/.test(patch.model) ? patch.model : 'inherit');
+
+  if (Array.isArray(patch.sections)) {
+    const kept = doc.sections.filter((s) => isLimitsTitle(s.title));
+    const next = patch.sections.slice(0, 40).map((s) => ({ title: s.title == null ? null : oneLine(s.title, 80) || 'Notes', body: clean(s.body, 20000) }))
+      .filter((s) => !isLimitsTitle(s.title) && (s.title || s.body));
+    // giriş (başlıqsız) əvvəldə, qadağa bölməsi girişdən sonra qalır
+    const intro = next.filter((s) => !s.title);
+    doc.sections = [...intro, ...kept, ...next.filter((s) => s.title)];
+  }
+  if (Array.isArray(patch.limits)) {
+    const lines = patch.limits.map((l) => oneLine(l, 500)).filter(Boolean).slice(0, 50);
+    const at = doc.sections.findIndex((s) => isLimitsTitle(s.title));
+    const sec = { title: at >= 0 ? doc.sections[at].title : 'Limits (always follow)', body: lines.map((l) => `- ${l}`).join('\n') };
+    if (at >= 0) {
+      if (lines.length) doc.sections[at] = sec; else doc.sections.splice(at, 1);
+    } else if (lines.length) {
+      const introAt = doc.sections.findIndex((s) => !s.title);
+      doc.sections.splice(introAt >= 0 ? introAt + 1 : 0, 0, sec);
+    }
+  }
+  fs.writeFileSync(file, formatAgent(doc));
+  writeJson(projectFile(project), pj);
+  return { project, agent };
+}
+
+export function listTemplates() {
+  try { return fs.readdirSync(TEMPLATES).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort(); } catch { return []; }
+}
+
+/**
+ * Yeni agent: project.json-a işçi, agents/<id>.md şablondan.
+ * { project, name, role, id?, template?, dir?, description?, teamLead? }
+ */
+export function addAgent({ project, name, role, id, template = 'generic', dir, description, teamLead = false }) {
+  const pj = readProject(project);
+  name = oneLine(name, 40) || fail('Name is required');
+  role = oneLine(role, 60) || 'Team member';
+  id = checkId(id || slug(role) || slug(name), 'Agent id');
+  const people = pj.people ?? (pj.people = []);
+  if (people.some((p) => p.agent === id)) fail(`Agent "${id}" already exists in ${project}`);
+  dir = dir ? String(dir).trim().replace(/^\/+|\/+$/g, '') : '';
+  if (dir && (dir.includes('..') || path.isAbsolute(dir))) fail('Work folder must be a folder inside the project');
+
+  const tpl = listTemplates().includes(template) ? template : 'generic';
+  const room = pj.room ?? project;
+  const fill = (t) => t.replaceAll('{{name}}', name).replaceAll('{{role}}', role).replaceAll('{{id}}', id)
+    .replaceAll('{{room}}', room).replaceAll('{{folder}}', dir ? `\`${dir}/\`` : 'the project folder')
+    .replaceAll('{{folderPlain}}', dir || '.');
+  const doc = parseAgent(fill(fs.readFileSync(path.join(TEMPLATES, `${tpl}.md`), 'utf8')));
+  fmSet(doc.fm, 'name', id);
+  if (description) fmSet(doc.fm, 'description', oneLine(description, 600));
+  if (!fmGet(doc.fm, 'model')) fmSet(doc.fm, 'model', 'inherit');
+  if (!fmGet(doc.fm, 'effort')) fmSet(doc.fm, 'effort', 'high');
+  fs.mkdirSync(agentsDir(project), { recursive: true });
+  fs.writeFileSync(agentFile(project, id), formatAgent(doc));
+
+  const n = people.filter((p) => p.agent !== 'main').length;
+  if (teamLead) for (const p of people) delete p.teamLead;
+  people.push({
+    agent: id, name, role, ...(dir ? { dir } : {}),
+    ...(teamLead ? { teamLead: true, row: 2 } : { row: 1 }),
+    shirt: pick(SHIRTS, n), skin: pick(SKINS, n + 1), hair: pick(HAIRS, n + 2), model: pick(MODELS, n), variant: '01_A',
+  });
+  writeJson(projectFile(project), pj);
+  return { project, agent: id, file: path.relative(ROOT, agentFile(project, id)) };
+}
+
+/** Agenti silir: project.json-dan çıxarır, .md faylı agents/.removed/ qovluğuna köçür (geri qaytarmaq olur). */
+export function removeAgent(project, agent) {
+  checkId(agent, 'Agent');
+  const pj = readProject(project);
+  const before = (pj.people ?? []).length;
+  pj.people = (pj.people ?? []).filter((p) => p.agent !== agent);
+  if (pj.people.length === before) fail(`No agent "${agent}" in ${project}`);
+  const file = agentFile(project, agent);
+  if (fs.existsSync(file)) {
+    const bin = path.join(agentsDir(project), '.removed');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.renameSync(file, path.join(bin, `${agent}-${Date.now()}.md`));
+  }
+  writeJson(projectFile(project), pj);
+  return { project, agent };
+}
+
+/** Yeni layihə (otaq): projects/<id>/project.json + office.json → rooms. Qovluğa qoşmaq: scripts/connect.mjs */
+export function addProject({ id, room }) {
+  room = oneLine(room, 40) || fail('Room name is required');
+  id = checkId(id || slug(room), 'Project id');
+  if (fs.existsSync(projectFile(id))) fail(`Project "${id}" already exists`);
+  const o = readOffice();
+  fs.mkdirSync(agentsDir(id), { recursive: true });
+  writeJson(projectFile(id), {
+    room,
+    people: [{ agent: 'main', name: o.bossName || 'The Boss', role: 'Office boss', shirt: '#2b2f3a', skin: '#ecbd96', hair: '#3a2a20', pants: '#22252c', model: 'Boss_Male_01', variant: '01_A' }],
+  });
+  o.rooms = [...new Set([...(o.rooms ?? []), room])];
+  writeJson(OFFICE_FILE, o);
+  return { id, room, dir: path.relative(ROOT, projectDir(id)) };
+}
+
+export function listProjectsWithPeople() {
+  try {
+    return fs.readdirSync(PROJECTS).filter((n) => fs.existsSync(projectFile(n))).sort().map((id) => {
+      const pj = readJson(projectFile(id));
+      return { id, room: pj.room ?? id, people: (pj.people ?? []).filter((p) => p.agent !== 'main') };
+    });
+  } catch { return []; }
+}
+
+/** Rəhbərin yönləndirmə qaydaları (office/rehber.md → **Otaq** (`id`): bəndlər). lines: string[] */
+export function updateRouting(project, room, lines) {
+  checkId(project, 'Project');
+  const file = path.join(ROOT, 'office', 'rehber.md');
+  let text = fs.readFileSync(file, 'utf8');
+  const items = (lines ?? []).map((l) => oneLine(l, 300)).filter(Boolean).slice(0, 30);
+  const block = items.length ? `**${oneLine(room, 40)}** (\`${project}\`):\n${items.map((l) => `- ${l}`).join('\n')}\n` : '';
+  const re = new RegExp(`\\*\\*[^*]+\\*\\*\\s*\\(\`${project}\`\\):?\\s*\\n(?:\\s*-\\s.*\\n?)*\\n?`);
+  if (re.test(text)) text = text.replace(re, block ? `${block}\n` : '');
+  else if (block) {
+    const anchor = text.indexOf('If asked about a project that is not in the list');
+    text = anchor >= 0 ? `${text.slice(0, anchor)}${block}\n${text.slice(anchor)}` : `${text.trimEnd()}\n\n${block}`;
+  }
+  fs.writeFileSync(file, text);
+}
