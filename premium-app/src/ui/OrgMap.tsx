@@ -171,7 +171,7 @@ export function OrgMap() {
     <AnimatePresence>
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          className="pointer-events-auto fixed inset-0 z-[60] flex flex-col bg-[#07090f]/92 backdrop-blur-md">
+          className="pointer-events-auto fixed inset-0 z-[61] flex flex-col bg-[#07090f]/92 backdrop-blur-md">
           {/* başlıq */}
           <div className="flex items-center gap-3 border-b border-line px-5 py-3">
             <div className="text-[16px] font-semibold">🕸 Ofis xəritəsi</div>
