@@ -346,6 +346,9 @@ async function handleApi(req, res, pathname) {
       case '/api/org/routing':
         orgEdit.updateRouting(String(b.project), String(b.room ?? b.project), Array.isArray(b.lines) ? b.lines : []);
         return json(res, 200, { ok: true });
+      case '/api/org/rules':
+        orgEdit.updateOfficeRules(String(b.which), b.sections);
+        return json(res, 200, { ok: true });
       case '/api/org/office':
         orgEdit.updateOffice(b.patch ?? {});
         return json(res, 200, { ok: true });

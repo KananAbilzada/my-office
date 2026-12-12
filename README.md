@@ -43,7 +43,8 @@ Everything is plain files; you never have to touch code.
 | Add my own project (a room) | `npm run office` → **Add a project**, and drag your project folder into the terminal |
 | Add an agent | `npm run office` → **Add an agent** (pick a template: frontend, backend, iOS, Android, marketing, lead…) — or in the 🕸 Map: select a project → ✏️ Edit |
 | Change an agent's rules or limits | 🕸 Map → click the person → ✏️ Edit, or `npm run office` |
-| Rename the office or the Boss | 🕸 Map → click the Boss → ✏️ Edit, or `npm run office` |
+| Rename the office or the Boss | 🕸 Map → click your own card (top) → ✏️ Edit, or `npm run office` |
+| Change the Boss's own rules | 🕸 Map → click the Boss → ✏️ Edit (or edit `office/rehber.md`) |
 | Change how the Boss routes work | 🕸 Map → click a project → ✏️ Edit (or edit `office/rehber.md`) |
 | Use my own 3D design | see [docs/DESIGN.md](docs/DESIGN.md) |
 | Keep it running in the background (Mac) | `npm run service:install` |

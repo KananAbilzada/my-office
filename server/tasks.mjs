@@ -2,7 +2,7 @@
 //
 // - Hər işçinin öz söhbətləri var: Rəhbər (agent "main") və hər sub-agent ayrıca. Bir işçinin bir neçə
 //   söhbəti ola bilər və onlar eyni vaxtda işləyə bilər (hər birinin öz Claude sessiyası).
-//   Agentə verilən tapşırıq birbaşa ona gedir: sessiya həmin agent kimi işləyir (onun təlimatı, alətləri, modeli).
+//   Agentə verilən tapşırıq birbaşa ona gedir: sessiya Claude Code-un tam təlimatı + həmin agentin faylı ilə işləyir.
 // - Cavab yazanda eyni sessiya davam edir.
 // - Claude icazə istəyəndə və ya sual verəndə tapşırıq dayanır, sorğu ofisə göndərilir və
 //   cavabınızı gözləyir. Sorğu hansı agentdən gəlibsə, kart onun üzərində açılır.
@@ -12,6 +12,25 @@ import crypto from 'node:crypto';
 import { query, getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
+import path from 'node:path';
+import { agentsDir } from './lib.mjs';
+
+// İşçi terminaldakı / Claude app-dakı Claude kimi işləsin: Claude Code-un tam sistem təlimatı + agentin öz faylı.
+// SDK-da systemPrompt verilməsə, Claude Code təlimatı əvəzinə qısa "You are a Claude agent..." sətri gedir;
+// `agent` seçimi isə agent faylını Claude Code təlimatının YERİNƏ qoyur (terminaldakı "claude --agent" kimi).
+// Onda Claude istifadəçi ilə necə danışmağı (məs. iş gedərkən verilən suala cavab) bilmir.
+function agentPrompt(projectId, agent) {
+  const none = { body: '', effort: null };
+  if (!agent || agent === 'main') return none;
+  try {
+    const text = fs.readFileSync(path.join(agentsDir(projectId), `${agent}.md`), 'utf8');
+    const head = text.match(/^---\s*\n([\s\S]*?)\n---[ \t]*\n?/);
+    return {
+      body: (head ? text.slice(head[0].length) : text).trim(),
+      effort: head?.[1].match(/^effort:\s*["']?(\w+)/m)?.[1] ?? null,
+    };
+  } catch { return none; }
+}
 
 // cavab bitəndən sonra Claude-un növbəti mesaj təklifini (prompt_suggestion) ən çox bu qədər gözləyirik
 const SUGGEST_WAIT = 15_000;
@@ -294,11 +313,6 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   // PDF-lər də bu siyahıda gəlir (sənəd bloku): onların önizləməsi yoxdur, adı mesajın mətnində görünür
   const shown = (images) => { const pics = images.filter((i) => i.media_type !== 'application/pdf'); return pics.length ? { images: pics.map((i) => i.thumb) } : {}; };
 
-  // iş gedərkən yazılan mesajın əvvəlinə qoyulur (istifadəçi görmür)
-  const STEER_NOTE = '[Ofis qeydi: istifadəçi bu mesajı sən işləyərkən yazdı. Sual verirsə və ya bir şey istəyirsə, '
-    + 'növbəti alətə keçməzdən ƏVVƏL indi ona mətnlə cavab ver (sual cavab tələb edirsə, araşdırıb tam cavab ver; işin sonuna saxlama). '
-    + 'İşi dayandırmağı və ya dəyişməyi deyirsə, dərhal ona əməl et. Sonra yarımçıq işinə qayıt.]\n\n';
-
   // Mesaj Claude-a məzmun blokları ilə gedir (şəkillər + mətn). uuid-ni özümüz veririk: söhbətdə həmin mesaja
   // qayıdanda (rewind) Claude sessiyasında və fayl checkpoint-lərində onu bu id ilə tapırıq.
   const userMessage = (prompt, images, uuid) => ({
@@ -356,6 +370,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const note = lost.length ? `[Office note: the office app restarted while these background agents were running, so they were stopped mid-task. Their work so far is saved. To continue one from where it stopped, use SendMessage with its id (do not start a new agent):\n${lost.map((h) => `- ${h.id}${h.agent ? ` (${h.agent})` : ''}: ${h.description}`).join('\n')}]\n\n` : '';
     const carried = c.carry ?? null;
     const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + note + prompt, images, uuid));
+    const role = project.office ? { body: '', effort: null } : agentPrompt(project.id, c.agent);
     const q = query({
       prompt: input.stream(),
       options: {
@@ -370,7 +385,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         // hər cavabdan sonra Claude növbəti mesajı təxmin edir (prompt_suggestion, result-dan sonra gəlir; ilk turda yoxdur)
         promptSuggestions: true,
         // ofisin öz söhbətləri (Rəhbər) layihə agenti deyil: təlimatı sessionOptions verir
-        ...(c.agent !== 'main' && !project.office ? { agent: c.agent } : {}),
+        // Layihə işçiləri: Claude Code-un tam təlimatı, sonunda agentin öz faylı (agentPrompt-a bax)
+        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', ...(role.body ? { append: role.body } : {}) } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         ...(modelOf(c) ? { model: modelOf(c) } : {}),
@@ -379,7 +395,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         // (Slack, Gmail, Figma...) yüklənsə, hər addımda ~100k token əlavə oxunur
         settings: { autoCompactWindow: windowOf(), ...(project.office ? { disableClaudeAiConnectors: true } : {}), ...(c.fast ? { fastMode: true } : {}) },
         ...(project.office ? { strictMcpConfig: true } : {}),
-        ...(defaults().effort ? { effort: defaults().effort } : {}),
+        ...((defaults().effort ?? role.effort) ? { effort: defaults().effort ?? role.effort } : {}),
         // Claude in Chrome (sizin Chrome brauzeriniz): terminaldakı "claude --chrome" kimi — hər söhbətdə, Rəhbər və köməkçi də daxil.
         // office.json → "chrome": false ilə söndürülür
         ...(defaults().chrome !== false ? { extraArgs: { chrome: null }, hooks: chromeTabHooks() } : {}),
@@ -761,7 +777,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         say(c, 'user', display, { uuid, ...extra, ...(c.turn ? { steer: 'pending' } : {}), ...shown(images) });
         // Cavabın ortasında oxunan mesajı Claude çox vaxt "sonra baxaram" deyə kənara qoyur və sual cavabsız qalır.
         // Ona görə mesaja təlimat əlavə edirik (söhbətdə görünmür): sual/xahiş dərhal, növbəti alətdən əvvəl cavablansın.
-        c.send({ prompt: c.turn ? STEER_NOTE + prompt : prompt, images, uuid });
+        c.send({ prompt, images, uuid });
         return { queued: false, steer: !!c.turn, conv: c.id };
       }
       if (c.running) {

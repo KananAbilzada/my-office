@@ -39,7 +39,8 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 | Öz layihəmi (otaq) əlavə edim | `npm run office` → **Add a project**, layihə qovluğunu terminala sürüşdürün |
 | Agent əlavə edim | `npm run office` → **Add an agent** (şablon: frontend, backend, iOS, Android, marketinq, lead…) — və ya 🕸 Xəritədə layihəni seçin → ✏️ Redaktə |
 | Agentin qaydasını, qadağasını dəyişim | 🕸 Xəritə → işçiyə klik → ✏️ Redaktə, və ya `npm run office` |
-| Ofisin, Rəhbərin adını dəyişim | 🕸 Xəritə → Rəhbərə klik → ✏️ Redaktə |
+| Ofisin, Rəhbərin adını dəyişim | 🕸 Xəritə → öz kartınıza (ən yuxarı) klik → ✏️ Redaktə |
+| Rəhbərin öz qaydalarını dəyişim | 🕸 Xəritə → Rəhbərə klik → ✏️ Redaktə (və ya `office/rehber.md`) |
 | Rəhbərin işi necə payladığını dəyişim | 🕸 Xəritə → layihəyə klik → ✏️ Redaktə (və ya `office/rehber.md`) |
 | Öz 3D dizaynımı qoyum | [docs/DESIGN.md](docs/DESIGN.md) |
 | Arxa planda işləsin (Mac) | `npm run service:install` |

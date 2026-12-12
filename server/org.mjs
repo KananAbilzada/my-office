@@ -8,7 +8,7 @@ import os from 'node:os';
 import { ROOT, agentsDir } from './lib.mjs';
 import { officeSettings } from './building.mjs';
 import { fillNames } from './names.mjs';
-import { parseAgent, isLimitsTitle, listTemplates, listDesigns } from './orgedit.mjs';
+import { parseAgent, isLimitsTitle, limitLines, readOfficeRules, listTemplates, listDesigns } from './orgedit.mjs';
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 const readRules = (f) => fillNames(read(f));
@@ -33,8 +33,6 @@ function parseMd(text) {
   if (cur.body.join('').trim()) sections.push(cur);
   return { fm, body: body.trim(), sections: sections.map((s) => ({ title: s.title, body: s.body.join('\n').trim() })) };
 }
-
-const isLimits = (title) => /sərhəd|qadağ|limit|boundar/i.test(title);
 
 /** rehber.md "İşçi seçmək": **Otaq** (`id`): altındakı bənd sətirləri — layihəyə iş necə yönləndirilir. */
 function routingRules(text) {
@@ -93,7 +91,7 @@ export function buildOrg({ projects, states = [] }) {
   nodes.push({
     id: 'rehber', kind: 'boss', name: settings.bossName || main?.name || 'Rəhbər', role: 'Bütün ofisin Rəhbəri', color: main?.shirt ?? '#2b2f3a',
     summary: 'Heç bir layihəyə bağlı deyil. Tapşırığı alır, hansı layihə və işçiyə aid olduğunu seçir və assign_task ilə göndərir, işçi dərhal başlayır.',
-    model, effort, rulesFile: 'office/rehber.md',
+    model, effort, rulesFile: 'office/rehber.md', edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber') },
     rules: rehber.sections,
     limits: ['Kod yazmır, fayl oxumur, əmr işlətmir', 'Layihə işini özü görmür — işçiyə verir', 'Siyahıda olmayan layihəyə (məs. qoşulmamış otaq) heç kimi göndərmir'],
     access: [
@@ -137,7 +135,7 @@ export function buildOrg({ projects, states = [] }) {
       const md = parseMd(raw);
       const doc = parseAgent(raw);
       const mdl = md.fm.model && md.fm.model !== 'inherit' ? md.fm.model : model;
-      const limitsSec = md.sections.filter((s) => isLimits(s.title));
+      const limitsSec = md.sections.filter((s) => isLimitsTitle(s.title));
       const limits = limitsSec.flatMap((s) => s.body.split('\n').filter((l) => /^\s*[-*\d]/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim())).filter(Boolean);
       const mates = people.filter((x) => x.agent !== person.agent);
       const ownDir = person.dir ? home(path.join(p.path, person.dir)) : home(p.path);
@@ -162,7 +160,7 @@ export function buildOrg({ projects, states = [] }) {
         // xəritədə redaktə üçün: faylın öz bölmələri (## başlıqlar), qadağalar ayrıca
         edit: {
           description: md.fm.description ?? '',
-          limits,
+          limits: limitLines(doc),
           sections: doc.sections.filter((s) => !isLimitsTitle(s.title)),
         },
       });

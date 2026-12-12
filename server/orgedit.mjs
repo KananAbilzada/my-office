@@ -6,7 +6,7 @@
 //   office.json                          ofisin adı, Rəhbərin və köməkçinin adı, dizayn, otaqlar
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, PROJECTS, agentsDir, projectFile, projectDir } from './lib.mjs';
+import { ROOT, PROJECTS, agentsDir, listProjects, projectFile, projectDir } from './lib.mjs';
 
 export const OFFICE_FILE = path.join(ROOT, 'office.json');
 export const TEMPLATES = path.join(ROOT, 'templates', 'agents');
@@ -80,6 +80,9 @@ export function formatAgent({ fm, sections }) {
 }
 const fmGet = (fm, k) => fm.find(([key]) => key === k)?.[1];
 const fmSet = (fm, k, v) => { const e = fm.find(([key]) => key === k); if (e) e[1] = v; else fm.push([k, v]); };
+// qadağa bölməsinin bəndləri (qalın yazı və s. olduğu kimi qalır — redaktordan geri yazılır)
+const bullets = (body) => body.split('\n').filter((l) => /^\s*(?:[-*]|\d+[.)])\s/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+export const limitLines = (doc) => bullets(doc.sections.find((s) => isLimitsTitle(s.title))?.body ?? '');
 export const isLimitsTitle = (t) => /sərhəd|qadağ|limit|boundar|forbid|never/i.test(t ?? '');
 
 const agentFile = (project, agent) => path.join(agentsDir(project), `${agent}.md`);
@@ -104,22 +107,26 @@ export function updateAgent(project, agent, patch) {
 
   if (patch.name !== undefined) person.name = oneLine(patch.name, 40) || person.name;
   if (patch.role !== undefined) person.role = oneLine(patch.role, 60) || person.role;
-  if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 600));
+  if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 2000));
   if (patch.model !== undefined) fmSet(doc.fm, 'model', /^[\w.\-[\]]{1,60}$/.test(patch.model) ? patch.model : 'inherit');
 
   if (Array.isArray(patch.sections)) {
+    const misplaced = patch.sections.find((s) => isLimitsTitle(s.title));
+    if (misplaced) fail(`“${misplaced.title}”: write limits in the limits list, or give the section another title`);
     const kept = doc.sections.filter((s) => isLimitsTitle(s.title));
     const next = patch.sections.slice(0, 40).map((s) => ({ title: s.title == null ? null : oneLine(s.title, 80) || 'Notes', body: clean(s.body, 20000) }))
       .filter((s) => !isLimitsTitle(s.title) && (s.title || s.body));
-    // giriş (başlıqsız) əvvəldə, qadağa bölməsi girişdən sonra qalır
-    const intro = next.filter((s) => !s.title);
-    doc.sections = [...intro, ...kept, ...next.filter((s) => s.title)];
+    // giriş (başlıqsız) əvvəldə, qadağa bölməsi faylda olduğu yerdə qalır
+    const at = doc.sections.filter((s) => s.title).findIndex((s) => isLimitsTitle(s.title));
+    const titled = next.filter((s) => s.title);
+    titled.splice(Math.max(at, 0), 0, ...kept);
+    doc.sections = [...next.filter((s) => !s.title), ...titled];
   }
   if (Array.isArray(patch.limits)) {
-    const lines = patch.limits.map((l) => oneLine(l, 500)).filter(Boolean).slice(0, 50);
+    const lines = patch.limits.map((l) => oneLine(l, 2000)).filter(Boolean).slice(0, 50);
     const at = doc.sections.findIndex((s) => isLimitsTitle(s.title));
     const sec = { title: at >= 0 ? doc.sections[at].title : 'Limits (always follow)', body: lines.map((l) => `- ${l}`).join('\n') };
-    if (at >= 0) {
+    if (lines.join('\n') === limitLines(doc).join('\n')) { /* dəyişməyib: bölmənin mətninə toxunmuruq */ } else if (at >= 0) {
       if (lines.length) doc.sections[at] = sec; else doc.sections.splice(at, 1);
     } else if (lines.length) {
       const introAt = doc.sections.findIndex((s) => !s.title);
@@ -129,6 +136,21 @@ export function updateAgent(project, agent, patch) {
   fs.writeFileSync(file, formatAgent(doc));
   writeJson(projectFile(project), pj);
   return { project, agent };
+}
+
+/** Ofisin öz qaydaları (office/<fayl>.md): bütün bölmələr. Frontmatter yoxdur. */
+const OFFICE_RULES = new Set(['rehber', 'menecer']);
+const officeRulesFile = (which) => path.join(ROOT, 'office', `${OFFICE_RULES.has(which) ? which : fail('Unknown rules file')}.md`);
+export const readOfficeRules = (which) => {
+  try { return parseAgent(fs.readFileSync(officeRulesFile(which), 'utf8')).sections; } catch { return []; }
+};
+export function updateOfficeRules(which, sections) {
+  const file = officeRulesFile(which);
+  if (!fs.existsSync(file)) fail(`No rules file: office/${which}.md`);
+  const next = (Array.isArray(sections) ? sections : []).slice(0, 40)
+    .map((s) => ({ title: s.title == null ? null : oneLine(s.title, 80) || 'Notes', body: clean(s.body, 20000) })).filter((s) => s.title || s.body);
+  if (!next.length) fail('Rules cannot be empty');
+  fs.writeFileSync(file, next.map((s) => (s.title ? `## ${s.title}\n${s.body}`.trim() : s.body)).join('\n\n') + '\n');
 }
 
 export function listTemplates() {
@@ -196,10 +218,12 @@ export function addProject({ id, room }) {
   id = checkId(id || slug(room), 'Project id');
   if (fs.existsSync(projectFile(id))) fail(`Project "${id}" already exists`);
   const o = readOffice();
+  // Rəhbər bütün otaqlarda eyni adamdır: görünüşü mövcud layihədən götürülür
+  const boss = listProjects().map((p) => readJson(projectFile(p)).people?.find((x) => x.agent === 'main')).find(Boolean);
   fs.mkdirSync(agentsDir(id), { recursive: true });
   writeJson(projectFile(id), {
     room,
-    people: [{ agent: 'main', name: o.bossName || 'The Boss', role: 'Office boss', shirt: '#2b2f3a', skin: '#ecbd96', hair: '#3a2a20', pants: '#22252c', model: 'Boss_Male_01', variant: '01_A' }],
+    people: [boss ? { ...boss, ...(o.bossName ? { name: o.bossName } : {}) } : { agent: 'main', name: o.bossName || 'The Boss', role: 'Office boss', shirt: '#2b2f3a', skin: '#ecbd96', hair: '#3a2a20', pants: '#22252c', model: 'Boss_Male_01', variant: '01_A' }],
   });
   o.rooms = [...new Set([...(o.rooms ?? []), room])];
   writeJson(OFFICE_FILE, o);
@@ -225,7 +249,7 @@ export function updateRouting(project, room, lines) {
   const re = new RegExp(`\\*\\*[^*]+\\*\\*\\s*\\(\`${project}\`\\):?\\s*\\n(?:\\s*-\\s.*\\n?)*\\n?`);
   if (re.test(text)) text = text.replace(re, block ? `${block}\n` : '');
   else if (block) {
-    const anchor = text.indexOf('If asked about a project that is not in the list');
+    const anchor = text.search(/^(?:If asked about a project that is not in the list|Siyahıda olmayan layihə)/m);
     text = anchor >= 0 ? `${text.slice(0, anchor)}${block}\n${text.slice(anchor)}` : `${text.trimEnd()}\n\n${block}`;
   }
   fs.writeFileSync(file, text);

@@ -15,7 +15,7 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[] };
+  edit?: { description?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
@@ -283,7 +283,7 @@ export function OrgMap() {
 function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode; org: Org; reload: () => void; onPick: (id: string) => void; onClose: () => void; onChat: () => void }) {
   const [tab, setTab] = useState<'access' | 'rules'>('access');
   const [editing, setEditing] = useState(false);
-  const editable = node.kind === 'worker' || node.kind === 'lead' || (node.kind === 'project' && !node.disconnected) || node.kind === 'owner' || node.kind === 'boss' || node.kind === 'assistant';
+  const editable = node.kind === 'worker' || node.kind === 'lead' || (node.kind === 'project' && !node.disconnected) || node.kind === 'owner' || !!node.edit?.rulesOf;
   const done = (removed = false) => { setEditing(false); fresh = true; reload(); if (removed) onClose(); };
   const name = (id: string) => org.nodes.find((n) => n.id === id)?.name ?? id;
   const ins = org.edges.filter((e) => e.to === node.id && e.kind !== 'ask' && e.kind !== 'member');
@@ -314,7 +314,8 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
         <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]">
           {(node.kind === 'worker' || node.kind === 'lead') && <AgentEditor node={node} onDone={done} />}
           {node.kind === 'project' && <ProjectEditor node={node} org={org} onDone={done} />}
-          {(node.kind === 'owner' || node.kind === 'boss' || node.kind === 'assistant') && <OfficeEditor org={org} onDone={done} />}
+          {node.edit?.rulesOf && <RulesEditor node={node} onDone={done} />}
+          {node.kind === 'owner' && <OfficeEditor org={org} onDone={done} />}
         </div>
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px] leading-relaxed">
@@ -450,11 +451,45 @@ function Lines({ value, onChange, placeholder }: { value: string[]; onChange: (v
     <div className="space-y-1.5">
       {value.map((l, i) => (
         <div key={i} className="flex gap-1.5">
-          <input className={field} value={l} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          <textarea className={`${field} resize-none`} rows={Math.max(1, Math.ceil(l.length / 46))} value={l} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value.replace(/\n/g, ' ') : x)))} />
           <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Sil">✕</button>
         </div>
       ))}
       <button onClick={() => onChange([...value, ''])} className="text-[12px] text-accent hover:underline">＋ {placeholder}</button>
+    </div>
+  );
+}
+
+type SectionText = { title: string | null; body: string };
+/** Qayda bölmələri: başlıq + mətn (agentin, Rəhbərin və s. .md faylı) */
+function Sections({ value, onChange }: { value: SectionText[]; onChange: (v: SectionText[]) => void }) {
+  return (
+    <div className="space-y-2">
+      {value.map((s, i) => (
+        <div key={i} className="rounded-md border border-line p-2">
+          <div className="mb-1.5 flex gap-1.5">
+            <input className={field} placeholder={s.title === null ? 'Giriş (başlıqsız)' : 'Bölmənin başlığı'} value={s.title ?? ''} disabled={s.title === null}
+              onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
+            <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Bölməni sil">✕</button>
+          </div>
+          <textarea className={`${field} h-28 font-mono text-[11.5px]`} value={s.body} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
+        </div>
+      ))}
+      <button onClick={() => onChange([...value, { title: 'Yeni bölmə', body: '' }])} className="text-[12px] text-accent hover:underline">＋ Bölmə əlavə et</button>
+    </div>
+  );
+}
+
+/** Ofisin öz qaydaları: Rəhbərin (office/rehber.md) və s. */
+function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
+  const [sections, setSections] = useState<SectionText[]>(node.edit?.sections ?? []);
+  const { busy, err, run } = useSave(onDone);
+  return (
+    <div>
+      <span className={label}>Qaydalar</span>
+      <Sections value={sections} onChange={setSections} />
+      <p className="mt-3 text-[11.5px] text-muted">Dəyişiklik {node.rulesFile} faylına yazılır və növbəti mesajdan tətbiq olunur.</p>
+      <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/rules', { which: node.edit!.rulesOf, sections }))} onCancel={() => onDone()} />
     </div>
   );
 }
@@ -480,19 +515,7 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
       <span className={`${label} !text-rose-300`}>Qadağalar — heç vaxt etməməli olduğu şeylər</span>
       <Lines value={limits} onChange={setLimits} placeholder="Qadağa əlavə et" />
       <span className={label}>Qaydalar</span>
-      <div className="space-y-2">
-        {sections.map((s, i) => (
-          <div key={i} className="rounded-md border border-line p-2">
-            <div className="mb-1.5 flex gap-1.5">
-              <input className={field} placeholder={s.title === null ? 'Giriş (başlıqsız)' : 'Bölmənin başlığı'} value={s.title ?? ''} disabled={s.title === null}
-                onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
-              <button onClick={() => setSections(sections.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Bölməni sil">✕</button>
-            </div>
-            <textarea className={`${field} h-28 font-mono text-[11.5px]`} value={s.body} onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
-          </div>
-        ))}
-        <button onClick={() => setSections([...sections, { title: 'Yeni bölmə', body: '' }])} className="text-[12px] text-accent hover:underline">＋ Bölmə əlavə et</button>
-      </div>
+      <Sections value={sections} onChange={setSections} />
       <p className="mt-3 text-[11.5px] text-muted">Dəyişiklik agentin faylına yazılır ({node.rulesFile}) və növbəti yeni söhbətdə tətbiq olunur.</p>
       <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} extra={<button onClick={remove} className={`${btn} text-rose-300 hover:bg-rose-500/15`}>🗑 Sil</button>} />
     </div>
@@ -540,8 +563,10 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
       <span className={label}>Ofisin adı</span><input className={field} value={s.name} onChange={set('name')} />
       <span className={label}>Sizin adınız</span><input className={field} value={s.ownerName} onChange={set('ownerName')} />
       <span className={label}>Rəhbərin adı</span><input className={field} value={s.bossName} onChange={set('bossName')} />
-      <span className={label}>Dizayn</span>
-      <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>
+      {org.designs.length > 0 && <>
+        <span className={label}>Dizayn</span>
+        <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>
+      </>}
       <p className="mt-3 text-[11.5px] text-muted">Adlar və dizayn səhifə yenilənəndən sonra görünür. Rəhbərin qaydaları: office/rehber.md.</p>
       <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/office', { patch: s }))} onCancel={() => onDone()} />
     </div>
