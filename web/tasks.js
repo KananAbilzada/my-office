@@ -507,27 +507,32 @@ export function createTaskUI({ findPerson }) {
     network_error: 'şəbəkə xətası', model_not_allowed: 'bu model üçün yoxdur', not_first_party: 'bu provayderdə yoxdur',
     disabled_by_env: 'mühit dəyişəni ilə söndürülüb', sdk_opt_in_required: 'Agent SDK-da açılmayıb', pending: 'yoxlanılır…', unknown: 'naməlum səbəb',
   };
-  function renderFast(st, locked) {
+  let fastBusy = false; // sorğu gedir: təkrar klik vəziyyəti geri çevirməsin
+  // task: ötürülmüş tapşırığa baxılır — onun öz söhbəti yoxdur, açıq söhbətin ⚡-si ona aid deyil
+  function renderFast(st, task) {
     if (!ui.fast) return;
-    const on = !!st.fast;
+    const on = !task && !!st.fast;
+    ui.fast.hidden = tab !== 'chat'; // ⚡ bir söhbətindir, Tapşırıqlar siyahısının yox
     ui.fast.setAttribute('aria-pressed', String(on));
-    ui.fast.disabled = locked;
+    ui.fast.disabled = task || fastBusy;
     // açılıb, amma Claude "işləmir" deyir: düymə solğun, səbəb title-da
-    const blocked = on && st.fastState && st.fastState !== 'on';
+    // (sdk_opt_in_required — ⚡ açılmamışdan qalan köhnə cavabdır, növbəti mesajda yenilənir)
+    const blocked = on && st.fastState && st.fastState !== 'on' && st.fastWhy !== 'sdk_opt_in_required';
     ui.fast.classList.toggle('warn', !!blocked);
-    ui.fast.title = !on ? 'Fast mode: bağlıdır — basın, daha sürətli cavab (bahalıdır)'
+    ui.fast.title = task ? 'Fast mode hər söhbətin özündə açılır. Bu, ötürülmüş tapşırıqdır'
+      : !on ? 'Fast mode: bu söhbətdə bağlıdır — basın, daha sürətli cavab (bahalıdır)'
       : blocked ? `Fast mode açılıb, amma işləmir: ${st.fastState === 'cooldown' ? 'limitə görə qısa fasilə (sonra özü qayıdır)' : FAST_WHY[st.fastWhy] ?? st.fastWhy ?? 'naməlum səbəb'}`
-      : `Fast mode: açıqdır${st.fastState === 'on' ? '' : ' — növbəti mesajdan'} (basın — bağla)`;
+      : `Fast mode: yalnız bu söhbətdə açıqdır${st.fastState === 'on' ? '' : ' — növbəti mesajdan'} (basın — bağla)`;
   }
   if (ui.fast) ui.fast.onclick = async () => {
-    if (!open) return;
+    if (!open || fastBusy) return;
     const target = { project: open.project, agent: open.agent };
     const st = (open.conv && states[convKey(open.project, open.agent, open.conv)]) || {};
-    ui.fast.disabled = true;
+    fastBusy = ui.fast.disabled = true;
     try {
       const r = await api('/api/conv/fast', { ...target, conv: open.conv, on: !st.fast });
       if (r.conv && isOpen(target.project, target.agent) && r.conv !== open.conv) showConv(r.conv);
-    } catch (e) { flash(e.message); } finally { ui.fast.disabled = false; renderPanel(); }
+    } catch (e) { flash(e.message); } finally { fastBusy = false; renderPanel(); }
   };
 
   // ---------- söhbətin sürüşdürülməsi ----------
@@ -566,7 +571,7 @@ export function createTaskUI({ findPerson }) {
     ui.convs.replaceChildren(...list.map((s) => {
       const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${s.running ? ' running' : ''}`);
       b.type = 'button';
-      b.title = `${s.title || 'Yeni söhbət'}${s.running ? ' — işləyir' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
+      b.title = `${s.title || 'Yeni söhbət'}${s.running ? ' — işləyir' : ''}${s.fast ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
       if (s.running) b.append(el('i', 'tp-conv-dot'));
       // bu söhbətdə cavab gözləyən sual/icazə var
       const waiting = [...asks.values()].filter(({ req }) => req.project === project && req.conv === s.conv && askOwner(req) === s.agent);
@@ -576,6 +581,7 @@ export function createTaskUI({ findPerson }) {
         b.title += ` — ${waiting.length} sorğu cavab gözləyir`;
       }
       b.append(el('span', null, s.title || 'Yeni söhbət'));
+      if (s.fast) b.append(el('span', null, '⚡')); // fast mode məhz bu söhbətdədir
       if (s.conv === conv && !s.running) {
         const x = el('span', 'tp-conv-x', '✕');
         x.title = 'Bu söhbəti sil';
