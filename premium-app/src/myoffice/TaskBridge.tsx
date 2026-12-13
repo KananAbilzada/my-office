@@ -34,6 +34,7 @@ const MARKUP = `
   <div class="tp-tabs">
     <button type="button" data-tab="chat" class="on">Söhbət</button>
     <button type="button" data-tab="history">Tapşırıqlar <span id="tpHistCount"></span></button>
+    <a id="tpPortal" target="_blank" rel="noopener" hidden></a>
   </div>
   <div id="tpAsks" class="tp-asks"></div>
   <ol id="tpChat" class="tp-chat"></ol>

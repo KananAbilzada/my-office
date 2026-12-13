@@ -97,7 +97,7 @@ export function createTaskUI({ findPerson }) {
     asks: $('tpAsks'), chat: $('tpChat'), history: $('tpHistory'), histCount: $('tpHistCount'),
     form: $('tpForm'), input: $('tpInput'), send: $('tpSend'),
     tabs: [...document.querySelectorAll('.tp-tabs button')],
-    convs: $('tpConvs'),
+    convs: $('tpConvs'), portal: $('tpPortal'),
   };
 
   // ---------- panelin eni ----------
@@ -363,6 +363,7 @@ export function createTaskUI({ findPerson }) {
     renderAttached();
   }
 
+  let portals = {}; // layihə → portalın adı
   let sending = false;
   ui.form.onsubmit = async (e) => {
     e.preventDefault();
@@ -722,6 +723,11 @@ export function createTaskUI({ findPerson }) {
     renderConvs(project, agent, conv);
 
     ui.room.textContent = `${person?.name ?? agent} · ${person?.role ?? ''}`;
+    // layihənin portalı varsa (project.json → "portal"), ona keçid
+    if (ui.portal) {
+      ui.portal.hidden = !portals[project];
+      if (portals[project]) { ui.portal.href = `/portal/${project}/`; ui.portal.textContent = `${portals[project]} ↗`; }
+    }
     // ötürülmüş tapşırıq göstərilirsə, model onun söhbətindən gəlir (transkriptdən, yoxsa ötürənin sessiyasından)
     const shownLog = taskToShow(project, agent, conv);
     const lg = shownLog ? logs[shownLog.id] : null;
@@ -1216,6 +1222,7 @@ export function createTaskUI({ findPerson }) {
       if (msg.type === 'chat' && msg.msg && msg.msg.conv == null) msg.msg.conv = '1';
       switch (msg.type) {
         case 'snapshot': {
+          portals = Object.fromEntries((msg.config?.projects ?? []).filter((p) => p.portal).map((p) => [p.id, p.portal]));
           const t = msg.tasks ?? {};
           for (const [k, list] of Object.entries(t.chats ?? {})) chats[k.includes('#') ? k : `${k}#1`] = list;
           for (const s of t.states ?? []) states[convKey(s.project, s.agent, (s.conv ??= '1'))] = s;
