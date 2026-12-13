@@ -13,8 +13,8 @@ const TYPES = {
 const CSP = "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // id → işçiyə deyilən söz (səhifədəki düymələrlə eyni)
 const VERDICTS = {
-  pick: 'SEÇİRƏM, satışa hazırlayın', great: 'çox yaxşıdır', interesting: 'maraqlıdır',
-  ignore: 'ignore et (yalnız bu məhsul kənara)', never: 'ümumiyyətlə göstərmə (bunu və oxşarlarını bir də gətirmə)', '': 'rəy düyməsi seçilməyib',
+  like: 'bəyəndim (Like), oxşarlarını da axtarın', dislike: 'bəyənmədim (Dislike), bir daha göstərməyin və ona vaxt sərf etməyin',
+  pick: 'SATIRIQ, satışa hazırlayın', '': 'rəy düyməsi seçilməyib',
 };
 const SLUG = /^[a-z0-9][a-z0-9-]{0,80}$/;
 
