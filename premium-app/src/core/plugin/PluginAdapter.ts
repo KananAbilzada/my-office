@@ -3,6 +3,7 @@
 // events the free office shows — or a recorded session (?replay=file.json).
 // The main session is the Manager; each sub-agent's tool calls show on its own seat (see team.ts).
 import type { AdapterContext, AgentDataAdapter } from '../adapter';
+import { listenToServer } from '../serverStream';
 import type { AgentId, Lang, Project, Task } from '../types';
 import { uid } from '../types';
 import { PROFILES } from '../agents';
@@ -95,7 +96,7 @@ export class PluginAdapter implements AgentDataAdapter {
   readonly can = { submit: false, assign: false, pause: false, chat: false, speed: false };
 
   private ctx!: AdapterContext;
-  private es: EventSource | null = null;
+  private stop: (() => void) | null = null;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private project: Project | null = null;
   /** the job each person is on now (one per seat) */
@@ -123,18 +124,15 @@ export class PluginAdapter implements AgentDataAdapter {
     this.onStatus?.('connecting');
     const replay = replayUrl();
     if (replay) { this.replay(replay); return; }
-    this.es = new EventSource('/events');
-    this.es.onopen = () => this.onStatus?.('open');
-    this.es.onerror = () => this.onStatus?.('error');
-    this.es.onmessage = (e) => {
-      try {
+    this.stop = listenToServer({
+      onStatus: (s) => this.onStatus?.(s),
+      onMessage: (data) => {
         // My Office server: { type: 'event', ev } carries a Claude Code hook event; a new building config reloads the page
-        const data = JSON.parse(e.data);
         if (data.type === 'event') this.handle(data.ev);
         else if (data.type === 'config' && this.seen && changedConfig(data.config)) location.reload();
         else if (data.type === 'snapshot') this.seen = true;
-      } catch { /* ignore malformed */ }
-    };
+      },
+    });
   }
 
   private async replay(file: string) {
@@ -154,8 +152,8 @@ export class PluginAdapter implements AgentDataAdapter {
   }
 
   disconnect() {
-    this.es?.close();
-    this.es = null;
+    this.stop?.();
+    this.stop = null;
     this.timers.forEach(clearTimeout);
     this.timers = [];
   }

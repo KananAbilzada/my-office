@@ -2,6 +2,7 @@
 // the task goes straight to that agent (its own Claude session), the Rəhbər hands work out to the team,
 // and permission/question cards show over the asking person's head.
 import { useEffect } from 'react';
+import { listenToServer } from '../core/serverStream';
 import { createTaskUI } from '@office-web/tasks.js';
 import './tasks.css';
 import { useOffice } from '../store/useOffice';
@@ -105,18 +106,11 @@ export function TaskBridge() {
     ui = createTaskUI({ findPerson });
     // closing our panel also clears the selection in the 3D office
     panel.querySelector('#tpClose')?.addEventListener('click', () => useOffice.getState().select(null));
-    const es = new EventSource('/events');
-    es.onmessage = (e) => {
-      try {
-        const m = JSON.parse(e.data);
-        handleServerMessage(m);
-        ui?.handle(m);
-      } catch { /* ignore */ }
-    };
+    const stop = listenToServer({ onMessage: (m) => { handleServerMessage(m); ui?.handle(m); } });
     const unsub = useOffice.subscribe((s, prev) => {
       if (s.selectedId && s.selectedId !== prev.selectedId) openTasks(s.selectedId);
     });
-    return () => { es.close(); unsub(); panel.remove(); ui = null; };
+    return () => { stop(); unsub(); panel.remove(); ui = null; };
   }, []);
   return null;
 }
