@@ -1,0 +1,478 @@
+// ChatGPT: OpenAI-ın rəsmi Codex mühərriki (Codex App Server, https://developers.openai.com/codex/app-server).
+//
+// Claude-da ofis Claude Code-u arxada işlətdiyi kimi, burada OpenAI-ın öz Codex-ini işlədir. Siz ChatGPT hesabınızla
+// daxil olursunuz ("Sign in with ChatGPT"), xərc planınızın limitindən çıxır; söhbət ofisin öz pəncərəsindədir.
+//
+// - Quraşdırma yalnız istifadəçi istəyəndə olur (install()), versiya sabitdir: protokol hələ dəyişə bilər.
+// - Codex-in öz qovluğu (.runtime/codex/home: giriş, söhbətlər) ofisin içindədir, ~/.codex-ə toxunmur.
+// - Kompüterin mühit dəyişənləri (API açarları) ötürülmür, yalnız adi olanlar (PATH, HOME...).
+// - Hadisələri Claude Agent SDK formasına çevirir ki, tasks.mjs hər iki AI ilə eyni kodla işləsin.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn, execFile } from 'node:child_process';
+import { HOST, PORT, RUNTIME } from '../lib.mjs';
+import { registerTools, unregisterTools } from './officemcp.mjs';
+
+const VERSION = '0.177.4';
+export const PREFIX = 'chatgpt/'; // model id-si: "chatgpt/gpt-6.3-astra"
+const BASE = path.join(RUNTIME, 'codex');
+const APP = path.join(BASE, 'app');
+const HOME_DIR = path.join(BASE, 'home');
+// MY_OFFICE_CODEX_BIN: yoxlama üçün (giriş olmadan ofisin bu hissəsini sınamaq)
+const BIN = process.env.MY_OFFICE_CODEX_BIN || path.join(APP, 'node_modules', '.bin', process.platform === 'win32' ? 'codex.cmd' : 'codex');
+
+const baseEnv = () => Object.fromEntries(Object.entries(process.env)
+  .filter(([k]) => /^(HOME|PATH|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_.*|TERM)$/.test(k)));
+
+// ---------- quraşdırma ----------
+const installed = () => fs.existsSync(BIN);
+let installing = null;
+function install() {
+  if (installed()) return Promise.resolve();
+  return (installing ??= new Promise((resolve, reject) => {
+    fs.mkdirSync(APP, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(APP, 'package.json'), '{"name":"my-office-codex","private":true}\n');
+    execFile(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', `@openai/codex@${VERSION}`, '--save-exact', '--no-audit', '--no-fund'],
+      { cwd: APP, timeout: 10 * 60_000 }, (e, _out, err) => {
+        if (e || !installed()) reject(new Error(`Codex quraşdırılmadı: ${String(err || e?.message || '').trim().slice(-300)}`));
+        else resolve();
+      });
+  }).finally(() => { installing = null; }));
+}
+
+// ---------- app-server (bir proses, bütün söhbətlər) ----------
+let server = null;   // { child, call(method, params), notify(method, params), ready }
+let starting = null;
+const live = new Map(); // thread id → Query
+let login = null;       // { id, url, done, error }
+
+function ensure() {
+  if (server?.ready) return Promise.resolve(server);
+  return (starting ??= (async () => {
+    if (!installed()) throw Object.assign(new Error('ChatGPT qoşulmayıb: söhbətin model siyahısında “＋ ChatGPT qoş…” seçin'), { plain: true });
+    fs.mkdirSync(HOME_DIR, { recursive: true, mode: 0o700 });
+    const child = spawn(BIN, ['app-server'], { cwd: BASE, stdio: ['pipe', 'pipe', 'pipe'], env: { ...baseEnv(), CODEX_HOME: HOME_DIR } });
+    const pending = new Map();
+    let next = 0, dead = false;
+    const write = (m) => { if (!dead) child.stdin.write(`${JSON.stringify(m)}\n`); };
+    const me = {
+      child, ready: false,
+      call: (method, params = {}) => new Promise((resolve, reject) => {
+        if (dead) return reject(new Error('Codex bağlandı'));
+        const id = ++next;
+        pending.set(id, { resolve, reject, method });
+        write({ method, id, params });
+      }),
+      notify: (method, params = {}) => write({ method, params }),
+      reply: (id, result) => write({ id, result }),
+      fail: (id, message) => write({ id, error: { code: -32603, message } }),
+    };
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', () => {}); // Codex öz jurnalını stderr-ə yazır
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      let m;
+      try { m = JSON.parse(line); } catch { return; }
+      if (m.id != null && !m.method) {
+        const p = pending.get(m.id);
+        if (!p) return;
+        pending.delete(m.id);
+        if (m.error) p.reject(Object.assign(new Error(m.error.message ?? `${p.method} alınmadı`), { data: m.error.data }));
+        else p.resolve(m.result);
+      } else if (m.method && m.id != null) onRequest(me, m);
+      else if (m.method) onNotification(m);
+    });
+    const gone = () => {
+      if (dead) return;
+      dead = true;
+      for (const p of pending.values()) p.reject(new Error('Codex bağlandı'));
+      pending.clear();
+      if (server === me) server = null;
+      for (const q of [...live.values()]) q.lost('ChatGPT (Codex) bağlandı');
+    };
+    child.on('error', gone);
+    child.on('exit', gone);
+    server = me;
+    try {
+      await me.call('initialize', { clientInfo: { name: 'my_office', title: 'My Office', version: '1.0.0' }, capabilities: { experimentalApi: true } });
+      me.notify('initialized');
+    } catch (e) { try { child.kill(); } catch {} server = null; throw e; }
+    me.ready = true;
+    return me;
+  })().finally(() => { starting = null; }));
+}
+process.on('exit', () => { try { server?.child.kill(); } catch {} });
+
+const threadOf = (p) => p?.threadId ?? p?.thread?.id ?? p?.turn?.threadId;
+
+function onNotification({ method, params: p = {} }) {
+  if (method === 'account/login/completed') {
+    if (login && (!p.loginId || p.loginId === login.id)) Object.assign(login, { done: true, error: p.success ? null : (p.error ?? 'giriş alınmadı') });
+    accountCache = null;
+    return;
+  }
+  if (method === 'account/updated') { accountCache = null; return; }
+  live.get(threadOf(p))?.on(method, p);
+}
+
+function onRequest(me, m) {
+  const q = live.get(threadOf(m.params));
+  if (!q) {
+    // söhbət artıq bağlıdır: icazə verilmir
+    if (/requestApproval$/.test(m.method)) return me.reply(m.id, m.method.includes('permissions') ? { permissions: {} } : { decision: 'decline' });
+    if (m.method === 'mcpServer/elicitation/request') return me.reply(m.id, { action: 'decline', content: null });
+    return me.fail(m.id, 'söhbət bağlıdır');
+  }
+  q.request(m).catch((e) => me.fail(m.id, e.message));
+}
+
+// ---------- hesab ----------
+let accountCache = null; // { t, value }
+async function account() {
+  if (!installed()) return null;
+  if (accountCache && Date.now() - accountCache.t < 30_000) return accountCache.value;
+  const s = await ensure();
+  const r = await s.call('account/read', { refreshToken: false });
+  const a = r.account;
+  const value = a ? { type: a.type, email: a.email ?? null, plan: a.planType ?? null } : null;
+  accountCache = { t: Date.now(), value };
+  return value;
+}
+
+// ---------- ofisin icazə rejimi → Codex ----------
+// default: fayl yazmaq və şəbəkə üçün icazə soruşulur (oxumaq sərbəstdir); acceptEdits/auto: layihə qovluğunda yazır,
+// ondan kənarı soruşur; plan: yalnız oxuyur. Rəhbər: fayl və əmr işi yoxdur, yalnız ofis aləti.
+function permissionsFor(mode, boss) {
+  if (boss || mode === 'plan') return { approvalPolicy: 'never', sandbox: 'read-only' };
+  if (mode === 'acceptEdits' || mode === 'auto') return { approvalPolicy: 'on-request', sandbox: 'workspace-write' };
+  return { approvalPolicy: 'on-request', sandbox: 'read-only' };
+}
+const sandboxPolicy = (sandbox, cwd) => (sandbox === 'workspace-write' ? { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false } : { type: 'readOnly' });
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const modelId = (m) => (String(m ?? '').startsWith(PREFIX) ? m.slice(PREFIX.length) : null);
+
+function reason(e) {
+  const info = e?.codexErrorInfo;
+  const kind = typeof info === 'string' ? info : info && Object.keys(info)[0];
+  if (kind === 'usageLimitExceeded') return 'ChatGPT planınızın limiti doldu: bir az sonra yenə yazın və ya başqa AI seçin';
+  if (kind === 'unauthorized' || info?.responseStreamDisconnected?.httpStatusCode === 401) return 'ChatGPT girişi keçərsizdir: ofisin ayarlarında “AI hesabları” → ChatGPT-yə yenidən daxil olun';
+  if (kind === 'contextWindowExceeded') return 'söhbət modelin yaddaşına sığmır: yeni söhbət açın';
+  return String(e?.message ?? 'naməlum xəta').slice(0, 300);
+}
+
+// alət adları ofisin tanıdığı adlara (nə dəyişdi kartı, fəaliyyət lenti, icazə pəncərəsi)
+const slim = (input) => Object.fromEntries(['file_path', 'path', 'pattern', 'url', 'description', 'command']
+  .filter((k) => typeof input?.[k] === 'string').map((k) => [k, input[k].slice(0, 160)]));
+const commandText = (c) => (Array.isArray(c) ? c.join(' ') : String(c ?? ''));
+const textOf = (content) => (content ?? []).filter((x) => x.type === 'text').map((x) => x.text).join('\n');
+
+// ---------- bir söhbətin axını (Claude Agent SDK-nın Query obyekti kimi) ----------
+class Query {
+  constructor({ prompt, options }) {
+    Object.assign(this, { o: options, cwd: options.cwd, sid: null, out: [], wake: null, done: false, error: null });
+    this.turnId = null;
+    this.last = '';
+    this.failure = null;          // son xəta (turn/completed failed üçün səbəb)
+    this.files = new Map();       // fileChange item id → dəyişikliklər (icazə pəncərəsi üçün)
+    this.asks = new Map();        // sorğu id → AbortController
+    this.mcpKey = null;
+    this.run(prompt).catch((e) => { this.error = e; this.end(); });
+  }
+
+  emit(m) { this.out.push({ session_id: this.sid, parent_tool_use_id: null, ...m }); this.wake?.(); }
+  hook(hook, { input, ...extra }) { this.o.onHook?.({ hook, ...(input ? { input: slim(input) } : {}), session_id: this.sid, permission_mode: this.o.permissionMode, ...extra }); }
+  end() {
+    this.done = true;
+    if (this.sid && live.get(this.sid) === this) live.delete(this.sid);
+    if (this.mcpKey) unregisterTools(this.mcpKey);
+    this.closeAsks();
+    this.wake?.();
+  }
+  closeAsks() { for (const a of this.asks.values()) a.abort(); this.asks.clear(); }
+  lost(why) { this.error = new Error(why); this.end(); }
+
+  async *[Symbol.asyncIterator]() {
+    for (;;) {
+      while (this.out.length) yield this.out.shift();
+      if (this.error) throw this.error;
+      if (this.done) return;
+      await new Promise((r) => { this.wake = r; });
+      this.wake = null;
+    }
+  }
+
+  async open() {
+    const o = this.o;
+    const s = await ensure();
+    if (!(await account())) throw Object.assign(new Error('ChatGPT-yə daxil olunmayıb: ofisin ayarlarında (🕸 Xəritə → Siz → Redaktə) “AI hesabları” → “ChatGPT-yə daxil ol”.'), { plain: true });
+    const boss = typeof o.systemPrompt === 'string'; // ofisin Rəhbəri
+    this.perm = permissionsFor(o.permissionMode, boss);
+    const tools = o.officeTools ?? [];
+    if (tools.length) this.mcpKey = registerTools(tools);
+    const common = {
+      cwd: this.cwd,
+      ...(modelId(o.model) ? { model: modelId(o.model) } : {}),
+      ...this.perm,
+      developerInstructions: [boss ? o.systemPrompt : o.instructions, o.permissionMode === 'plan' ? 'Plan mode: only read and plan. Do not change files.' : '']
+        .filter(Boolean).join('\n\n') || null,
+      ...(this.mcpKey ? { config: { mcp_servers: { office: { url: `http://${HOST}:${PORT}/mcp/ai/${this.mcpKey}` } } } } : {}),
+    };
+    let r;
+    if (o.resume && o.forkSession) {
+      const lastTurnId = await turnOf(o.resume, o.resumeSessionAt);
+      r = await s.call('thread/fork', { threadId: o.resume, ...(lastTurnId ? { lastTurnId } : {}), excludeTurns: true, ...common });
+    } else if (o.resume) r = await s.call('thread/resume', { threadId: o.resume, excludeTurns: true, ...common });
+    else r = await s.call('thread/start', common);
+    this.sid = r.thread.id;
+    live.set(this.sid, this);
+  }
+
+  async run(prompt) {
+    let first = true;
+    for await (const m of prompt) {
+      if (this.done) return;
+      if (first) { await this.open(); first = false; }
+      await this.send(m);
+    }
+    // giriş axını bağlandı: cavab bitibsə söhbəti buraxırıq, bitməyibsə sonunu gözləyirik (on → turn/completed)
+    this.closing = true;
+    if (!this.turnId) this.end();
+  }
+
+  async input(m) {
+    const blocks = m.message.content;
+    const items = [];
+    const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    if (text) items.push({ type: 'text', text });
+    // şəkillər: Codex faylı yoldan oxuyur (söhbətin qovluğunda saxlanılır)
+    for (const [i, b] of blocks.filter((x) => x.source?.data).entries()) {
+      const dir = path.join(BASE, 'uploads');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = path.join(dir, `${m.uuid}-${i}.${String(b.source.media_type).split('/')[1] ?? 'png'}`);
+      fs.writeFileSync(file, Buffer.from(b.source.data, 'base64'), { mode: 0o600 });
+      items.push({ type: 'localImage', path: file });
+    }
+    return { items, text };
+  }
+
+  async send(m) {
+    const s = await ensure();
+    const { items, text } = await this.input(m);
+    this.hook('UserPromptSubmit', { prompt: text.slice(0, 400) });
+    // cavab yazılır: mesaj elə bu cavaba qoşulur (Claude Code-dakı kimi)
+    if (this.turnId) {
+      try {
+        await s.call('turn/steer', { threadId: this.sid, input: items, expectedTurnId: this.turnId });
+        return this.emit({ type: 'command_lifecycle', state: 'started', command_uuid: m.uuid });
+      } catch {} // cavab elə bu an bitdi: yeni cavab kimi göndərilir
+    }
+    const effort = EFFORTS.has(this.o.effort) ? { effort: this.o.effort } : {};
+    const r = await s.call('turn/start', {
+      threadId: this.sid, input: items, clientUserMessageId: m.uuid, ...effort,
+      approvalPolicy: this.perm.approvalPolicy, sandboxPolicy: sandboxPolicy(this.perm.sandbox, this.cwd),
+    });
+    this.turnId = r.turn.id;
+    this.emit({ type: 'command_lifecycle', state: 'started', command_uuid: m.uuid });
+  }
+
+  on(method, p) {
+    switch (method) {
+      case 'turn/started':
+        this.turnId = p.turn?.id ?? this.turnId;
+        this.last = '';
+        this.failure = null;
+        return this.emit({ type: 'system', subtype: 'init', model: this.o.model });
+      case 'item/started': return this.started(p.item);
+      case 'item/completed': return this.completed(p.item);
+      case 'thread/tokenUsage/updated': {
+        const k = p.tokenUsage?.last;
+        if (k) this.emit({ type: 'assistant', message: { content: [], usage: { input_tokens: Math.max(0, k.inputTokens - k.cachedInputTokens), cache_read_input_tokens: k.cachedInputTokens } } });
+        return;
+      }
+      case 'error':
+        if (!p.willRetry) this.failure = p.error;
+        return;
+      case 'turn/completed': {
+        const t = p.turn ?? {};
+        this.turnId = null;
+        this.closeAsks();
+        const subtype = t.status === 'completed' ? 'success' : t.status === 'interrupted' ? 'interrupted' : reason(t.error ?? this.failure);
+        if (subtype === 'success') this.hook('Stop', { result: this.last.slice(0, 800) });
+        this.emit({ type: 'result', subtype, queued_turn_count: 0 });
+        if (this.closing) this.end();
+        return;
+      }
+    }
+  }
+
+  tool(item) {
+    switch (item.type) {
+      case 'commandExecution': return { name: 'Bash', input: { command: commandText(item.command), ...(item.cwd ? { cwd: item.cwd } : {}) } };
+      case 'mcpToolCall': return { name: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {} };
+      case 'webSearch': return { name: 'WebSearch', input: { query: item.query ?? '' } };
+      case 'dynamicToolCall': return { name: item.tool, input: item.arguments ?? {} };
+      default: return null;
+    }
+  }
+
+  started(item) {
+    if (!item) return;
+    if (item.type === 'fileChange') {
+      this.files.set(item.id, item.changes ?? []);
+      for (const c of item.changes ?? []) this.hook('PreToolUse', { tool: 'Edit', tool_use_id: `${item.id}:${c.path}`, input: { file_path: path.resolve(this.cwd, c.path) } });
+      return;
+    }
+    const t = this.tool(item);
+    if (t) this.hook('PreToolUse', { tool: t.name, tool_use_id: item.id, input: t.input });
+  }
+
+  completed(item) {
+    if (!item) return;
+    if (item.type === 'agentMessage') {
+      if (!item.text?.trim()) return;
+      this.last = item.text.trim();
+      // message.id verilmir: ofisin /goal qoruyucusu ardıcıl mətn mesajlarını Claude-un goal dövrəsi kimi sayır,
+      // Codex isə bir cavabda bir neçə mesaj yazır (araya qeyd, sonda cavab)
+      return this.emit({ type: 'assistant', message: { content: [{ type: 'text', text: item.text }] } });
+    }
+    if (item.type === 'contextCompaction') return this.emit({ type: 'system', subtype: 'compact_boundary', compact_metadata: {} });
+    if (item.type === 'fileChange') {
+      this.files.delete(item.id);
+      const failed = item.status !== 'completed';
+      for (const c of item.changes ?? []) {
+        const id = `${item.id}:${c.path}`;
+        const input = { file_path: path.resolve(this.cwd, c.path), diff: c.diff ?? '', kind: c.kind?.type ?? 'update' };
+        this.emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Edit', input }] } });
+        this.emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: failed }] } });
+        this.hook(failed ? 'PostToolUseFailure' : 'PostToolUse', { tool: 'Edit', tool_use_id: id, input });
+      }
+      return;
+    }
+    const t = this.tool(item);
+    if (!t) return;
+    const failed = item.status === 'failed' || item.status === 'declined' || (item.type === 'commandExecution' && item.exitCode != null && item.exitCode !== 0);
+    this.emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: item.id, name: t.name, input: t.input }] } });
+    this.emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: item.id, is_error: failed }] } });
+    this.hook(failed ? 'PostToolUseFailure' : 'PostToolUse', { tool: t.name, tool_use_id: item.id, input: t.input });
+  }
+
+  // ---------- icazə və suallar (Codex soruşur → ofisin icazə pəncərəsi) ----------
+  async ask(id, tool, input, opts = {}) {
+    const ac = new AbortController();
+    this.asks.set(id, ac);
+    const r = await this.o.canUseTool(tool, input, { ...opts, signal: ac.signal });
+    const open = this.asks.delete(id);
+    return open ? r : { behavior: 'deny', message: 'cavab bitdi' };
+  }
+
+  async request(m) {
+    const s = server;
+    const p = m.params ?? {};
+    const id = String(m.id);
+    switch (m.method) {
+      case 'item/commandExecution/requestApproval': {
+        const net = p.networkApprovalContext ? `İnternetə çıxış: ${p.networkApprovalContext.host}` : undefined;
+        const r = await this.ask(id, 'Bash', { command: commandText(p.command), ...(p.reason ? { description: p.reason } : {}) }, { toolUseID: p.itemId, decisionReason: net ?? p.reason });
+        return s?.reply(m.id, { decision: r.behavior === 'allow' ? 'accept' : 'decline' });
+      }
+      case 'item/fileChange/requestApproval': {
+        const files = (this.files.get(p.itemId) ?? []).map((c) => path.resolve(this.cwd, c.path));
+        const r = await this.ask(id, 'Edit', { file_path: files.join(', ') || (p.grantRoot ?? ''), ...(p.reason ? { description: p.reason } : {}) }, { toolUseID: p.itemId, decisionReason: p.reason });
+        return s?.reply(m.id, { decision: r.behavior === 'allow' ? 'accept' : 'decline' });
+      }
+      case 'item/permissions/requestApproval': {
+        const r = await this.ask(id, 'Bash', { command: `İcazə: ${JSON.stringify(p.permissions).slice(0, 300)}`, ...(p.reason ? { description: p.reason } : {}) }, { toolUseID: p.itemId, decisionReason: p.reason });
+        return s?.reply(m.id, r.behavior === 'allow' ? { permissions: p.permissions, scope: 'turn' } : { permissions: {} });
+      }
+      case 'item/tool/requestUserInput': {
+        const qs = p.questions ?? [];
+        const questions = qs.map((x) => ({ question: x.question, header: x.header ?? '', multiSelect: false, options: (x.options ?? []).map((v) => ({ label: v.label, description: v.description ?? '' })) }));
+        const r = await this.ask(id, 'AskUserQuestion', { questions }, {});
+        const answers = {};
+        if (r.behavior === 'allow') for (const [i, x] of qs.entries()) answers[x.id] = { answers: [String(r.updatedInput?.answers?.[questions[i].question] ?? '')] };
+        return s?.reply(m.id, { answers });
+      }
+      case 'mcpServer/elicitation/request':
+        // ofisin öz alətləri (assign_task, ask_teammate) Claude-da da soruşulmadan işləyir; başqa MCP serverimiz yoxdur
+        return s?.reply(m.id, p.serverName === 'office' ? { action: 'accept', content: {} } : { action: 'decline', content: null });
+      default:
+        return s?.fail(m.id, `ofis bu sorğunu tanımır: ${m.method}`);
+    }
+  }
+
+  // ---------- idarə ----------
+  async interrupt() {
+    if (this.sid && this.turnId && server) await server.call('turn/interrupt', { threadId: this.sid, turnId: this.turnId });
+    return { cancelled: [] }; // cavaba qoşulan mesajı Codex geri götürmür
+  }
+  async stopTask() {}
+  async applyFlagSettings() {}
+  close() {
+    if (this.sid && this.turnId && server) server.call('turn/interrupt', { threadId: this.sid, turnId: this.turnId }).catch(() => {});
+    this.end();
+  }
+}
+
+// söhbətin mesajları (geri qayıtmaq üçün): istifadəçi mesajının uuid-si turn/start-da clientUserMessageId kimi verilir
+async function turnsOf(threadId) {
+  const s = await ensure();
+  const r = await s.call('thread/read', { threadId, includeTurns: true });
+  return r.thread?.turns ?? [];
+}
+const uuidOf = (item) => (item.type === 'userMessage' ? item.clientId ?? item.id : item.id);
+async function turnOf(threadId, uuid) {
+  if (!uuid) return null;
+  for (const t of await turnsOf(threadId)) if ((t.items ?? []).some((x) => uuidOf(x) === uuid)) return t.id;
+  return null;
+}
+
+async function openUrl(url) {
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  return new Promise((resolve) => execFile(cmd, args, (e) => resolve(!e)));
+}
+
+export const codex = {
+  id: 'codex',
+  label: 'ChatGPT',
+  caps: { fast: false, rewindFiles: false, suggestions: false },
+  query: (x) => new Query(x),
+  async sessionMessages(threadId) {
+    const out = [];
+    for (const t of await turnsOf(threadId)) {
+      for (const x of t.items ?? []) {
+        if (x.type === 'userMessage') out.push({ type: 'user', uuid: uuidOf(x), parent_tool_use_id: null, message: { content: textOf(x.content) } });
+        else if (x.type === 'agentMessage') out.push({ type: 'assistant', uuid: x.id, parent_tool_use_id: null, message: { content: x.text ?? '' } });
+      }
+    }
+    return out;
+  },
+  async rewindFiles() { return { canRewind: false, error: 'ChatGPT söhbətlərində fayllar geri qaytarılmır (yalnız söhbət)' }; },
+
+  // ---------- qoşulma, hesab, modellər (panel və Xəritə) ----------
+  installed,
+  async connect() { await install(); await ensure(); return this.models(); },
+  stop() { const s = server; server = null; s?.child.kill(); },
+  account,
+  // "ChatGPT-yə daxil ol": giriş səhifəsi brauzerdə açılır, parolu yalnız siz yazırsınız; Codex cavabı özü qəbul edir
+  async login() {
+    await install();
+    const s = await ensure();
+    const r = await s.call('account/login/start', { type: 'chatgpt' });
+    login = { id: r.loginId, url: r.authUrl, done: false, error: null };
+    accountCache = null;
+    return { opened: await openUrl(r.authUrl), url: r.authUrl };
+  },
+  loginState: () => (login ? { done: login.done, error: login.error } : null),
+  async models() {
+    if (!installed()) return [];
+    const s = await ensure();
+    const out = [];
+    let cursor = null;
+    do {
+      const r = await s.call('model/list', { limit: 50, includeHidden: false, ...(cursor ? { cursor } : {}) });
+      out.push(...(r.data ?? []).filter((m) => !m.hidden));
+      cursor = r.nextCursor;
+    } while (cursor);
+    return out.map((m) => ({ id: `${PREFIX}${m.id}`, name: m.displayName ?? m.id, images: (m.inputModalities ?? ['text', 'image']).includes('image') }));
+  },
+};

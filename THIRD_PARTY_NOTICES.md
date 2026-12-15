@@ -40,7 +40,7 @@ SOFTWARE.
 No third-party package is stored in this repository. `npm install` downloads them, each under its own license (mostly MIT, ISC, BSD and Apache-2.0; see `package-lock.json` and `premium-app/package-lock.json`).
 
 - `@anthropic-ai/claude-agent-sdk` runs your agents. It is not open source: it is covered by Anthropic's terms (see its `LICENSE.md` after install), and using it with your Claude account follows your Claude plan's terms.
-- `@opencode/cli` (MIT, https://github.com/anomalyco/opencode) is downloaded into `.runtime/opencode` only if you connect the free models. The models themselves follow [OpenCode's terms and privacy notes](https://opencode.ai/docs/zen).
+- `@openai/codex` (Apache-2.0, https://github.com/openai/codex) is downloaded into `.runtime/codex` only if you connect ChatGPT. Using it with your ChatGPT account follows OpenAI's terms for your plan.
 - Build-only tools such as `lightningcss` (MPL-2.0) and `caniuse-lite` (CC-BY-4.0, browser data) are used while building the page and are not part of this repository.
 
 ## 3D models

@@ -137,9 +137,9 @@ export function createTaskUI({ findPerson }) {
   ui.close.before(widen);
   window.addEventListener('resize', () => { if (width() > maxWidth()) setWidth(maxWidth(), false); });
 
-  // Claude-dan başqa AI-lar (server/providers/opencode.mjs): model id-si "provayder/model"
-  let aiModels = [], aiInstalled = null, modelOpts = '';
-  const setAi = (r) => { aiInstalled = r.installed; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
+  // ChatGPT (server/providers/codex.mjs): model id-si "chatgpt/<model>"; siyahı yalnız daxil olunanda dolur
+  let aiModels = [], aiInstalled = null, aiSignedIn = false, modelOpts = '';
+  const setAi = (r) => { aiInstalled = r.installed; aiSignedIn = !!r.signedIn; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
   api('/api/ai', {}).then(setAi).catch(() => {});
   // hələ söhbəti olmayan işçinin AI-ı: panel açılanda soruşulur
   const fresh = {};
@@ -491,7 +491,7 @@ export function createTaskUI({ findPerson }) {
     const own = st.ownModel ? modelName(st.ownModel) : 'Standart';
     const list = MODELS.filter(([id, name]) => name !== own || id === st.pick);
     const boss = open?.project === OFFICE;
-    const sig = `${own}|${list.map(([id]) => id).join()}|${aiInstalled}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
+    const sig = `${own}|${list.map(([id]) => id).join()}|${aiSignedIn}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
     if (sig !== modelOpts) {
       modelOpts = sig;
       const first = el('option', null, own);
@@ -499,13 +499,10 @@ export function createTaskUI({ findPerson }) {
       first.title = 'İşçinin öz modeli';
       const opt = ([id, name]) => { const o = el('option', null, name); o.value = id; return o; };
       const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
-      const ai = aiModels.filter((x) => x.name !== own || x.id === st.pick);
-      // pulsuz modellər Rəhbərdə işləmir (server/providers/opencode.mjs)
-      const free = ai.filter((x) => x.free && !boss).map((x) => [x.id, x.name]), other = ai.filter((x) => !x.free).map((x) => [x.id, x.name]);
+      const gpt = aiModels.filter((x) => x.name !== own || x.id === st.pick).map((x) => [x.id, x.name]);
       modelSel.replaceChildren(first, group('Claude', list),
-        ...(other.length ? [group('Digər AI', other)] : []),
-        ...(free.length ? [group('Pulsuz AI — məxfi məlumat yazmayın', free)] : []),
-        ...(aiInstalled === false ? [opt([CONNECT, '＋ Pulsuz AI qoş…'])] : []));
+        ...(gpt.length ? [group('ChatGPT', gpt)] : []),
+        ...(!aiSignedIn ? [opt([CONNECT, '＋ ChatGPT qoş…'])] : []));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -516,9 +513,15 @@ export function createTaskUI({ findPerson }) {
     if (modelSel.value === CONNECT) {
       modelSel.blur();
       modelSel.value = '';
-      if (!confirm('Pulsuz AI modelləri OpenCode proqramı ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (təxminən 240 MB). Qoşulsun?')) return;
-      flash('Pulsuz AI qoşulur, bir-iki dəqiqə çəkə bilər…', 'note');
-      try { setAi(await api('/api/ai/connect', {})); flash(`Hazırdır: ${aiModels.length} model siyahıya əlavə olundu`, 'note'); } catch (e) { flash(e.message); }
+      if (!aiInstalled && !confirm('ChatGPT OpenAI-ın rəsmi Codex proqramı ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (təxminən 370 MB), sonra brauzerdə ChatGPT hesabınızla daxil olacaqsınız. Qoşulsun?')) return;
+      flash(aiInstalled ? 'ChatGPT girişi brauzerdə açılır…' : 'Codex yüklənir, bir-iki dəqiqə çəkə bilər…', 'note');
+      try {
+        const r = await api('/api/ai/connect', {});
+        flash(r.opened ? 'Brauzerdə ChatGPT hesabınızla daxil olun. Bitəndə modellər bu siyahıda görünəcək.' : `Bu ünvanı brauzerdə açın: ${r.url}`, 'note');
+        // giriş bitənə qədər (ən çox 5 dəqiqə) siyahını yeniləyirik
+        for (let i = 0; i < 60 && !aiSignedIn; i++) { await new Promise((ok) => setTimeout(ok, 5000)); setAi(await api('/api/ai', {})); }
+        if (aiSignedIn) flash(`ChatGPT qoşuldu: ${aiModels.length} model siyahıdadır`, 'note');
+      } catch (e) { flash(e.message); }
       return;
     }
     try {

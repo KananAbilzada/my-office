@@ -17,7 +17,7 @@ import { ROOT, HOST, PORT, PROJECTS, RUNTIME, ensureToken, ensureUserFiles } fro
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
 import { PROVIDERS, providerOf } from './providers/index.mjs';
-import { officeMcp } from './providers/opencode.mjs';
+import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
 import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySession } from './agentlog.mjs';
@@ -372,24 +372,27 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
         return json(res, 200, { ok: true, ...(await tasks.setFast(b.project, checkAgent(b.project, b.agent), convId(b.conv), !!b.on)) });
-      // AI siyahısı: Claude modelləri paneldədir, qalanlarını OpenCode verir (quraşdırılıbsa)
-      case '/api/ai':
-        return json(res, 200, { installed: PROVIDERS.opencode.installed(), models: await PROVIDERS.opencode.models() });
+      // AI siyahısı: Claude modelləri paneldədir, ChatGPT modellərini Codex verir (quraşdırılıb və daxil olunubsa)
+      case '/api/ai': {
+        const installed = PROVIDERS.codex.installed();
+        const signedIn = installed ? !!(await PROVIDERS.codex.account().catch(() => null)) : false;
+        return json(res, 200, { installed, signedIn, models: signedIn ? await PROVIDERS.codex.models().catch(() => []) : [] });
+      }
       // hələ söhbəti olmayan işçi hansı AI ilə başlayacaq
       case '/api/ai/own': {
         const office = officeSettings().model;
         const model = agentModel(b.project, checkAgent(b.project, b.agent), office) ?? office ?? null;
         return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
       }
-      // istifadəçi “Pulsuz AI qoş” basdı: OpenCode quraşdırılır və açılır
+      // istifadəçi “＋ ChatGPT qoş” basdı: Codex quraşdırılır və ChatGPT girişi brauzerdə açılır
       case '/api/ai/connect':
-        return json(res, 200, { installed: true, models: await PROVIDERS.opencode.connect() });
+        return json(res, 200, { installed: true, ...(await PROVIDERS.codex.login()) });
       // AI hesabları paneli: hansı AI hansı hesabla (yerli fayl, token getmir)
       case '/api/ai/accounts':
-        return json(res, 200, { accounts: accounts() });
+        return json(res, 200, { accounts: await accounts() });
       // "Daxil ol / Hesabı dəyiş": Terminal-da giriş açılır (macOS); başqa sistemdə əmr qaytarılır
       case '/api/ai/login':
-        if (!['claude', 'opencode'].includes(b.id) || (b.id === 'opencode' && !PROVIDERS.opencode.installed())) return json(res, 400, { error: 'bu AI hələ qoşulmayıb' });
+        if (!['claude', 'chatgpt'].includes(b.id)) return json(res, 400, { error: 'naməlum AI' });
         return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
@@ -563,13 +566,13 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ofis alətləri OpenCode işçiləri üçün (yalnız öz OpenCode serverimiz, gizli açarla)
-  if (url.pathname === '/mcp/opencode') {
+  // ofis alətləri Claude-dan başqa AI-lar üçün (MCP over HTTP): hər söhbətin öz gizli ünvanı var (providers/officemcp.mjs)
+  if (url.pathname.startsWith('/mcp/ai/')) {
     if (req.method !== 'POST') return void res.writeHead(405).end();
     readJson(req, 200_000).then(async (m) => {
-      const r = await officeMcp(req.headers, m);
-      if (!r) return void res.writeHead(401).end();
-      if (m.id === undefined) return void res.writeHead(202).end();
+      const r = await officeMcp(url.pathname.slice('/mcp/ai/'.length), m);
+      if (r === null) return void res.writeHead(404).end();
+      if (r === undefined) return void res.writeHead(202).end();
       json(res, 200, r);
     }).catch((e) => json(res, 400, { error: e.message }));
     return;

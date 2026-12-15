@@ -83,17 +83,23 @@ if (fs.existsSync(OFFICE)) {
 // the office's default AI: every agent without its own model uses it
 if (!fs.existsSync(OFFICE)) {
   const found = claude.status === 0;
-  const pick = await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = free models (OpenCode, about 240 MB)`, found ? '1' : '2');
+  const pick = await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = ChatGPT (your ChatGPT account, through OpenAI's Codex, about 370 MB)`, found ? '1' : '2');
   if (pick.trim() === '2') {
-    step('Connecting the free models');
-    const { opencode } = await import('../server/providers/opencode.mjs');
-    const free = (await opencode.connect()).filter((m) => m.free);
-    opencode.stop(); // the office starts it again when it needs it
-    const model = free.find((m) => /deepseek/.test(m.id)) ?? free[0];
-    if (!model) die('No free model is available right now. Run this again and choose Claude.');
+    step('Connecting ChatGPT');
+    const { codex } = await import('../server/providers/codex.mjs');
+    const { url } = await codex.login();
+    console.log(`  Sign in with your ChatGPT account in the browser. If it did not open: ${url}`);
+    let signedIn = null;
+    for (let i = 0; i < 300 && !signedIn; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      signedIn = await codex.account().catch(() => null);
+    }
+    if (!signedIn) { codex.stop(); die('ChatGPT sign-in did not finish. Run this again, or choose Claude.'); }
+    const model = (await codex.models())[0];
+    codex.stop(); // the office starts it again when it needs it
+    if (!model) die('ChatGPT returned no models. Run this again, or choose Claude.');
     office.model = model.id;
-    ok(`Default AI: ${model.name} (free). Do not give free models private data.`);
-    console.log(`  ${c.y('!')} The Boss cannot use free models. Give tasks directly to your agents, or choose Claude for the Boss later.`);
+    ok(`Default AI: ${model.name} (ChatGPT${signedIn.email ? `, ${signedIn.email}` : ''})`);
   } else ok('Default AI: Claude');
 }
 if (!office.port) {

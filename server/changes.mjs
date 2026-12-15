@@ -75,7 +75,18 @@ export function createChangeTracker(root) {
     const file = input.file_path ?? input.notebook_path;
     if (!file) return;
     let rows = [], created = false;
-    if (block.name === 'Edit' || block.name === 'MultiEdit') {
+    if (block.name === 'Edit' && typeof input.diff === 'string') {
+      // ChatGPT (Codex) dəyişikliyi hazır unified diff kimi verir
+      created = input.kind === 'add';
+      for (const l of input.diff.split('\n')) {
+        if (/^(---|\+\+\+|diff |index )/.test(l)) continue;
+        if (l.startsWith('@@')) { if (rows.length) rows.push(['…', '']); }
+        else if (l.startsWith('+')) rows.push(['+', l.slice(1)]);
+        else if (l.startsWith('-')) rows.push(['-', l.slice(1)]);
+        else if (l.startsWith(' ')) rows.push([' ', l.slice(1)]);
+        else if (created && l) rows.push(['+', l]); // yeni fayl: Codex məzmunu işarəsiz verə bilər
+      }
+    } else if (block.name === 'Edit' || block.name === 'MultiEdit') {
       const edits = block.name === 'Edit' ? [input] : (input.edits ?? []);
       // alət hələ işləməyib: faylı oxuyub dəyişikliyi özümüz tətbiq edirik ki, ətrafdakı sətirlər də görünsün
       let before = null;
@@ -96,7 +107,7 @@ export function createChangeTracker(root) {
       }
     } else if (block.name === 'Write') {
       // alət hələ işləməyib: köhnə məzmunu indi oxuyuruq
-      // (previous: provayder köhnə məzmunu özü verir — OpenCode hadisəsi fayl yazılandan sonra da gələ bilər)
+      // (previous: provayder köhnə məzmunu özü verir — başqa AI-ın hadisəsi fayl yazılandan sonra da gələ bilər)
       let old = input.previous ?? null;
       if (!('previous' in input)) try { old = fs.readFileSync(file, 'utf8'); } catch {}
       created = old == null;
