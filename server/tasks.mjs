@@ -9,11 +9,12 @@
 // - Layihənin öz ayarları (agentlər, CLAUDE.md, hook-lar, icazələr) terminaldakı kimi yüklənir.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { query, getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
+import { PROVIDERS, providerOf } from './providers/index.mjs';
+import { claudeAccount } from './providers/accounts.mjs';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
-import { agentsDir } from './lib.mjs';
+import { agentsDir, MODEL_RE } from './lib.mjs';
 
 // İşçi terminaldakı / Claude app-dakı Claude kimi işləsin: Claude Code-un tam sistem təlimatı + agentin öz faylı.
 // SDK-da systemPrompt verilməsə, Claude Code təlimatı əvəzinə qısa "You are a Claude agent..." sətri gedir;
@@ -92,9 +93,11 @@ function chromeTabHooks() {
 // onReply(replyTo, { ok, text, from }): işçidən soruşulan sual bitdi (ask_teammate) — cavab soruşana qaytarılır
 // modelFor(c): işçinin öz modeli (agent faylından) və ya null → ofisin standart modeli
 // compactWindow(): avtomatik sıxışdırma pəncərəsi (tokenlə, ≥100000); verilməyibsə 200000
-export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, modelFor = () => null, compactWindow = () => undefined }) {
+export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, compactWindow = () => undefined }) {
   // c.pick: bu söhbət üçün paneldə seçilmiş model (agentin öz modelindən üstündür); yoxdursa — agentin öz modeli, sonra ofisin standartı
   const modelOf = (c) => c.pick ?? modelFor(c) ?? defaults().model ?? null;
+  // söhbətin hazırkı sessiyası hansı AI-dadır (sessiya yoxdursa — seçilmiş modelin AI-ı)
+  const sessionProvider = (c) => (c.sessionId ? PROVIDERS[c.provider ?? 'claude'] : null) ?? providerOf(modelOf(c));
   const shownModel = (c) => {
     const want = c.pick ?? modelFor(c);
     const family = want?.replace(/^claude-/, '').split('-')[0];
@@ -120,7 +123,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         id, project, agent, title: s.title ?? titleOf(chat.find((m) => m.role === 'user')?.text),
         created, t: s.t ?? chat.at(-1)?.t ?? created,
         sessionId: s.sessionId ?? null, forkAt: s.forkAt ?? null, running: null,
-        model: s.model ?? null, pick: s.pick ?? null, fast: !!s.fast, mode: MODES.has(s.mode) ? s.mode : 'default',
+        model: s.model ?? null, provider: s.provider ?? null, pick: s.pick ?? null, fast: !!s.fast, mode: MODES.has(s.mode) ? s.mode : 'default',
         chat: chat.map((m) => ({ ...m, agent: m.agent ?? agent, conv: id })), queue: [],
         // arxa planda işləyərkən proses öldü (ofis yenidən başladı): köməkçilər yarımçıq qaldı
         interrupted: mergeHelpers(s.interrupted, s.helpersLive),
@@ -132,6 +135,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         carry: s.carry ?? null,
         suggestion: s.suggestion ?? null, // Claude-un növbəti mesaj təklifi (yazı sahəsində placeholder)
         fromTask: s.fromTask ?? null, // ötürülmüş tapşırıqdan (sub-agentin transkriptindən) açılıb
+        account: s.account ?? null, // söhbətin son mesajı hansı AI hesabı ilə getdi (run → hesab dəyişibmi)
         fromSession: s.fromSession ?? null, // köhnə söhbətdən (başqa Claude sessiyasının surətindən) açılıb
         ctx: s.ctx ?? (s.sessionId ? lastContext(s.sessionId) : null), // söhbətin son kontekst ölçüsü (token)
       });
@@ -152,7 +156,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.fromTask ? { fromTask: s.fromTask } : {}),
         ...(s.fromSession ? { fromSession: s.fromSession } : {}),
         ...(s.ctx ? { ctx: s.ctx } : {}),
+        ...(s.account ? { account: s.account } : {}),
         ...(s.pick ? { pick: s.pick } : {}),
+        ...(s.provider && s.provider !== 'claude' ? { provider: s.provider } : {}),
         ...(s.fast ? { fast: true } : {}),
         ...(s.suggestion ? { suggestion: s.suggestion } : {}),
       }]));
@@ -227,6 +233,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     pick: c.pick ?? null, ownModel: modelFor(c) ?? defaults().model ?? null,
     // fast: paneldə ⚡ açılıb; fastState/fastWhy: Claude-un bildirdiyi həqiqi vəziyyət (on/off/cooldown və niyə işləmir)
     fast: !!c.fast, fastState: c.fastState ?? null, fastWhy: c.fastWhy ?? null,
+    // provider: növbəti mesajın gedəcəyi AI; caps: onun bacardıqları (panel olmayan düymələri gizlədir)
+    provider: providerOf(modelOf(c)).id, caps: providerOf(modelOf(c)).caps,
     // kontekst: hər çağırışda yenidən oxunan tokenlər (böyüdükcə hər addım baha olur); compactAt-da sıxışdırılır
     ctx: c.ctx ?? null, compactAt: windowOf(),
     // Claude-un təxmin etdiyi növbəti mesaj (Claude Code-dakı kimi): yazı sahəsində boz placeholder, Tab ilə qəbul
@@ -358,6 +366,27 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     c.suggestion = null; // yeni mesaj getdi: köhnə təklif artıq yersizdir
     if (!alreadyShown) say(c, 'user', prompt, { uuid, ...shown(images) });
 
+    // başqa AI seçilib: onun sessiyası ayrıdır. Yeni sessiya açılır, söhbətin məzmunu birinci mesajla bir dəfə ötürülür
+    const provider = providerOf(modelOf(c));
+    if (c.sessionId && (c.provider ?? 'claude') !== provider.id) {
+      const past = c.chat.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text && m.uuid !== uuid).slice(-30)
+        .map((m) => `${m.role === 'user' ? 'User' : 'You'}: ${m.text.slice(0, 1500)}`).join('\n\n');
+      if (past) c.carry = `[Office note: this chat was continued from another AI. What was said so far:\n\n${past.slice(-20_000)}\n\nEnd of the earlier chat.]`;
+      c.sessionId = null;
+      c.forkAt = null;
+      c.interrupted = [];
+    }
+    c.provider = provider.id;
+    // AI hesabı dəyişibsə (Claude app-da çıxış edib başqa hesaba giriş və s.): hesaba bağlı alətlər (Claude in Chrome,
+    // claude.ai konnektorları) artıq başqa brauzer və bağlantılar görür. Sizə qeyd, işçiyə bir dəfə qısa xəbər.
+    // Yoxlama yerli faylı oxuyur (providers/accounts.mjs), token getmir.
+    const acct = provider.id === 'claude' ? claudeAccount() : null;
+    let acctNote = '';
+    if (acct && c.account && c.account.id !== acct.id) {
+      say(c, 'note', `⚠ Claude hesabı dəyişib: ${c.account.label} → ${acct.label}.${acct.accountTools ? ` Claude in Chrome və claude.ai konnektorları (Slack, Gmail...) hesaba bağlıdır: Chrome extension-da da ${acct.label} ilə daxil olun, yoxsa işçi sizin Chrome-u görməyəcək.` : ''} Hesabları ofisin ayarlarındakı “AI hesabları” bölməsində görmək və dəyişmək olar.`);
+      acctNote = `[Office note: the AI account changed from ${c.account.label} to ${acct.label} since the last message in this chat. Tools tied to the account (Claude in Chrome, claude.ai connectors) may now see other browsers or connections, or none. If such a tool fails or shows an unexpected browser, do not just say you have no access: name the tool and tell the user it is tied to the AI account, so the Chrome extension (or connector) must be signed in to ${acct.label}.]\n\n`;
+    }
+    if (acct) c.account = { id: acct.id, label: acct.label };
     // yeni söhbətdə sessiya id-sini özümüz veririk ki, ilk hook hadisəsi də düzgün agentə bağlansın
     const fresh = !c.sessionId;
     // əvvəlki mesaja qayıdılıbsa: köhnə sessiya həmin nöqtəyə qədər götürülür və yeni sessiya kimi davam edir
@@ -369,9 +398,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const lost = c.interrupted ?? [];
     const note = lost.length ? `[Office note: the office app restarted while these background agents were running, so they were stopped mid-task. Their work so far is saved. To continue one from where it stopped, use SendMessage with its id (do not start a new agent):\n${lost.map((h) => `- ${h.id}${h.agent ? ` (${h.agent})` : ''}: ${h.description}`).join('\n')}]\n\n` : '';
     const carried = c.carry ?? null;
-    const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + note + prompt, images, uuid));
+    const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + acctNote + note + prompt, images, uuid));
     const role = project.office ? { body: '', effort: null } : agentPrompt(project.id, c.agent);
-    const q = query({
+    const q = provider.query({
       prompt: input.stream(),
       options: {
         cwd: project.path,
@@ -389,6 +418,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', ...(role.body ? { append: role.body } : {}) } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
+        // Claude olmayan provayderlər üçün: işçinin təlimatı, adı və ofis hadisələri (Claude-da bunu systemPrompt və hook-lar edir)
+        ...(provider.id !== 'claude' ? {
+          instructions: role.body,
+          agentName: `${project.id}-${c.agent}`,
+          ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
+        } : {}),
         ...(modelOf(c) ? { model: modelOf(c) } : {}),
         // uzun söhbət sıxışdırma pəncərəsində (office.json → "compactWindow", indi 250k) avtomatik sıxışdırılır: hər addım bütün konteksti yenidən oxuyur, 1M-lik söhbət çox baha başa gəlir
         // ofisin öz söhbətlərinə (Rəhbər) yalnız öz alətləri lazımdır: hesabın claude.ai konnektorları
@@ -554,7 +589,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           }
           c.turn = false;
           // uğurla bitən cavabdan sonra təklif gələ bilər: proses onu gözləyir
-          if (!wasStopped && m.subtype === 'success' && !wasReply) suggestUntil = Date.now() + SUGGEST_WAIT;
+          if (!wasStopped && m.subtype === 'success' && !wasReply && provider.caps.suggestions) suggestUntil = Date.now() + SUGGEST_WAIT;
           const next = c.queue.shift();
           if (next) c.send(next);
           else { publishState(c); maybeClose(); }
@@ -563,7 +598,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     } catch (e) {
       // dayandıranda SDK da xəta atır, dayandırılmış proses bağlananda da Claude kod 1 ilə çıxır:
       // bu, sizin əmrinizdir, xəta deyil
-      if (!c.stopping && !(stoppedLast && !c.turn)) say(c, 'error', `Claude işə düşmədi: ${e.message}`);
+      if (!c.stopping && !(stoppedLast && !c.turn)) say(c, 'error', e.plain ? e.message : `${provider.label} işə düşmədi: ${e.message}`);
       if (fresh && !started) c.sessionId = null; // sessiya heç başlamayıbsa, növbəti dəfə yenisi açılsın
     } finally {
       clearTimeout(closeTimer);
@@ -605,11 +640,11 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   };
   async function backfillUuids() {
     for (const c of convs.values()) {
-      if (!c.sessionId || c.running || !c.chat.some((m) => m.role === 'user' && !m.uuid && m.text)) continue;
+      if (!c.sessionId || c.running || (c.provider ?? 'claude') !== 'claude' || !c.chat.some((m) => m.role === 'user' && !m.uuid && m.text)) continue;
       const project = getProject(c.project);
       if (!project?.path) continue;
       let chain;
-      try { chain = await getSessionMessages(c.sessionId, { dir: project.path }); } catch { continue; }
+      try { chain = await PROVIDERS.claude.sessionMessages(c.sessionId, { dir: project.path }); } catch { continue; }
       const prompts = chain.filter((m) => m.type === 'user' && !m.parent_tool_use_id).map((m) => ({ uuid: m.uuid, text: promptText(m.message) })).filter((p) => p.text);
       let j = 0, changed = false;
       for (const m of c.chat) {
@@ -662,24 +697,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     if (!(await settled(5_000))) throw new Error('Tapşırıq dayanmadı, bir az sonra yenidən cəhd edin');
   }
 
-  // fayl checkpoint-ləri Claude sessiyasındadır: onlara çatmaq üçün sessiyanı tapşırıq vermədən qısa müddətə açırıq
   async function rewindFiles(c, project, uuid, dryRun) {
-    if (!c.sessionId) return { canRewind: false, error: 'Claude sessiyası yoxdur' };
-    let release, timer;
-    const idle = (async function* () { await new Promise((r) => { release = r; }); })();
-    const q = query({ prompt: idle, options: { cwd: project.path, resume: c.sessionId, enableFileCheckpointing: true, settingSources: [] } });
-    try {
-      return await Promise.race([
-        q.rewindFiles(uuid, { dryRun }),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Claude cavab vermədi')), 30_000); }),
-      ]);
-    } catch (e) {
-      return { canRewind: false, error: e.message };
-    } finally {
-      clearTimeout(timer);
-      q.close();
-      release?.();
-    }
+    if (!c.sessionId) return { canRewind: false, error: 'Sessiya yoxdur' };
+    return sessionProvider(c).rewindFiles({ sessionId: c.sessionId, cwd: project.path, uuid, dryRun });
   }
 
   async function rewindPreview(projectId, agent, convId, uuid) {
@@ -710,7 +730,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // Fayllara toxunmazdan əvvəl yoxlayırıq ki, yarımçıq qayıdış olmasın.
     let forkAt = null;
     if (conversation && c.sessionId) {
-      const chain = await getSessionMessages(c.sessionId, { dir: project.path });
+      const chain = await sessionProvider(c).sessionMessages(c.sessionId, { dir: project.path });
       const at = chain.findIndex((m) => m.uuid === uuid);
       if (at < 0) throw new Error('Claude bu mesajı sessiyada tapmadı, söhbəti geri qaytarmaq olmur');
       forkAt = at > 0 ? chain[at - 1].uuid : null;
@@ -872,7 +892,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     },
     // söhbətin modelini dəyişmək (məs. Fable): növbəti mesajdan işlənir; null — agentin öz modelinə qayıdır
     setModel(projectId, agent, convId, model) {
-      if (model != null && !/^claude-(fable|opus|sonnet|haiku)-[\w.-]{1,30}$/.test(model)) throw new Error('Belə model yoxdur');
+      if (model != null && !(/^claude-(fable|opus|sonnet|haiku)-[\w.-]{1,30}$/.test(model) || (model.includes('/') && MODEL_RE.test(model)))) throw new Error('Belə model yoxdur');
       const c = conv(projectId, agent, convId);
       if ((c.pick ?? null) === (model ?? null)) return { conv: c.id };
       c.pick = model ?? null;

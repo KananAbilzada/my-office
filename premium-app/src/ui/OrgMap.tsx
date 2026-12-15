@@ -15,11 +15,11 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string };
+  edit?: { description?: string; model?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
-type OfficeSettings = { name: string; ownerName: string; bossName: string; design: string };
+type OfficeSettings = { name: string; ownerName: string; bossName: string; design: string; model: string };
 type Org = { office: string; generated: number; defaults: { model: string; effort: string | null; chrome: boolean }; nodes: OrgNode[]; edges: OrgEdge[]; settings: OfficeSettings; templates: string[]; designs: string[] };
 
 export const useOrgMap = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({
@@ -494,15 +494,35 @@ function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   );
 }
 
+// AI seçimi: Claude və (quraşdırılıbsa) OpenCode modelləri — pulsuz, ChatGPT, Gemini... (server/providers)
+const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+type AiModel = { id: string; name: string; free: boolean };
+function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: string) => void; inherit?: string }) {
+  const [models, setModels] = useState<AiModel[]>([]);
+  useEffect(() => { post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {}); }, []);
+  const known = value === 'inherit' || CLAUDE_MODELS.some(([id]) => id === value) || models.some((m) => m.id === value);
+  const group = (title: string, list: AiModel[]) => list.length > 0 && <optgroup label={title}>{list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>;
+  return (
+    <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
+      {inherit && <option value="inherit">{inherit}</option>}
+      {!known && <option value={value}>{value}</option>}
+      <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
+      {group('Digər AI', models.filter((m) => !m.free))}
+      {group('Pulsuz AI — məxfi məlumat yazmayın', models.filter((m) => m.free))}
+    </select>
+  );
+}
+
 function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
   const [name, setName] = useState(node.name);
   const [role, setRole] = useState(node.role);
   const [description, setDescription] = useState(node.edit?.description ?? '');
+  const [model, setModel] = useState(node.edit?.model ?? 'inherit');
   const [limits, setLimits] = useState<string[]>(node.edit?.limits ?? []);
   const [sections, setSections] = useState(node.edit?.sections ?? []);
   const { busy, err, run } = useSave(onDone);
   const project = node.project!.slice(2);
-  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, limits: limits.filter((l) => l.trim()), sections } }));
+  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, limits: limits.filter((l) => l.trim()), sections } }));
   const remove = () => { if (confirm(`${node.name} ofisdən çıxarılsın? Qayda faylı agents/.removed qovluğunda saxlanılır.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
   return (
     <div>
@@ -510,6 +530,8 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
         <div><span className={label}>Ad</span><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div><span className={label}>Vəzifə</span><input className={field} value={role} onChange={(e) => setRole(e.target.value)} /></div>
       </div>
+      <span className={label}>AI — bu işçi hansı modellə işləyir</span>
+      <AiSelect value={model} onChange={setModel} inherit="Ofisin standartı" />
       <span className={label}>Təsvir — Rəhbər bu agentə nə vaxt iş verir</span>
       <textarea className={`${field} h-20`} value={description} onChange={(e) => setDescription(e.target.value)} />
       <span className={`${label} !text-rose-300`}>Qadağalar — heç vaxt etməməli olduğu şeylər</span>
@@ -554,6 +576,44 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
   );
 }
 
+// AI hesabları: hər AI ofisdə hansı hesabla işləyir (server/providers/accounts.mjs). Giriş Terminal-da olur.
+type AiAccount = { id: string; name: string; connected: boolean; account: string | null; org?: string | null; providers?: string[]; note: string | null };
+function AiAccounts() {
+  const [list, setList] = useState<AiAccount[] | null>(null);
+  const [msg, setMsg] = useState('');
+  const load = () => post<{ accounts: AiAccount[] }>('/api/ai/accounts', {}).then((r) => setList(r.accounts)).catch((e) => setMsg(String(e.message ?? e)));
+  useEffect(() => { load(); }, []);
+  const login = async (id: string) => {
+    setMsg('');
+    try {
+      const r = await post<{ opened: boolean; command: string }>('/api/ai/login', { id });
+      setMsg(r.opened ? 'Terminal açıldı: girişi orada bitirin, sonra “Yenilə” basın.' : `Terminalda işlədin: ${r.command}`);
+    } catch (e) { setMsg(String((e as Error).message ?? e)); }
+  };
+  return (
+    <div className="mt-1 space-y-2">
+      {list?.map((a) => (
+        <div key={a.id} className="rounded-lg border border-line bg-white/[0.03] p-2.5">
+          <div className="flex items-center gap-2">
+            <span className={`h-2 w-2 rounded-full ${a.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+            <span className="font-semibold">{a.name}</span>
+            <button onClick={() => login(a.id)} disabled={a.id === 'opencode' && !a.connected} className={`${btn} ml-auto bg-white/8 hover:bg-white/14 disabled:opacity-40`}>
+              {a.id === 'claude' ? (a.connected ? 'Hesabı dəyiş' : 'Daxil ol') : 'AI-a daxil ol'}
+            </button>
+          </div>
+          {a.account && <div className="mt-1 text-[12px]">{a.account}{a.org && a.org !== `${a.account}'s Organization` ? ` · ${a.org}` : ''}</div>}
+          {a.providers && a.providers.length > 0 && <div className="mt-1 text-[12px]">{a.providers.join(' · ')}</div>}
+          {a.note && <div className="mt-1 text-[11.5px] text-muted">{a.note}</div>}
+        </div>
+      ))}
+      <div className="flex items-center gap-2">
+        <button onClick={() => { setMsg(''); load(); }} className={`${btn} bg-white/8 hover:bg-white/14`}>Yenilə</button>
+        {msg && <span className="text-[11.5px] text-muted">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) => void }) {
   const [s, setS] = useState(org.settings);
   const { busy, err, run } = useSave(onDone);
@@ -563,6 +623,10 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
       <span className={label}>Ofisin adı</span><input className={field} value={s.name} onChange={set('name')} />
       <span className={label}>Sizin adınız</span><input className={field} value={s.ownerName} onChange={set('ownerName')} />
       <span className={label}>Rəhbərin adı</span><input className={field} value={s.bossName} onChange={set('bossName')} />
+      <span className={label}>Standart AI — öz AI-ı seçilməyən bütün işçilər üçün</span>
+      <AiSelect value={s.model} onChange={(model) => setS({ ...s, model })} />
+      <span className={label}>AI hesabları — ofis hansı hesabla işləyir</span>
+      <AiAccounts />
       {org.designs.length > 0 && <>
         <span className={label}>Dizayn</span>
         <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>

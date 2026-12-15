@@ -1,9 +1,9 @@
 # 🏢 My Office
 
-A 3D office for your **Claude Code** agents. Each of your projects is a room, each agent is a person at a desk. You give a task to the Boss, the Boss picks the right worker, and that worker gets to work. You watch them work, answer their questions, and stop or rewind them from the office.
+A 3D office for your AI agents: **Claude Code** by default, and free models through **OpenCode** if you want them. Each of your projects is a room, each agent is a person at a desk. You give a task to the Boss, the Boss picks the right worker, and that worker gets to work. You watch them work, answer their questions, and stop or rewind them from the office.
 
 - **Boss** — one for the whole office: reads your task and hands it to the right worker.
-- **Workers** — Claude Code agents, each with their own folder, rules and limits.
+- **Workers** — AI agents, each with their own folder, rules, limits and, if you like, their own AI.
 - **🕸 Map** — who reports to whom, every rule, limit and access, live — and you can edit it right there.
 
 ![The office on first start: the Demo Studio team in the built-in demo design](docs/screenshots/office.jpg)
@@ -20,7 +20,7 @@ A 3D office for your **Claude Code** agents. Each of your projects is a room, ea
 
 You need:
 1. **Node.js** (LTS) — https://nodejs.org
-2. **Claude Code**, logged in with your Claude account — https://claude.com/claude-code (run `claude` once and log in)
+2. **Claude Code**, logged in with your Claude account — https://claude.com/claude-code (run `claude` once and log in). No Claude account? Setup can connect free models instead, see [Choosing the AI](#choosing-the-ai).
 
 Then:
 
@@ -32,7 +32,7 @@ Then:
   ```
   Then open the address it prints (usually http://127.0.0.1:4800).
 
-The office opens with a **Demo Studio** team (Max the lead, Ada on frontend, Leo on backend) working in `workspace/demo-app/`. Click the Boss and write: *"Add a dark mode toggle to the demo web page"*.
+The office opens with a **Demo Studio** team (Max the lead, Ada on frontend, Leo on backend) working in `workspace/demo-app/`. Click the Boss and write: *"Add a dark mode toggle to the demo web page"*. (On free models, click Ada and write it to her: the Boss needs Claude.)
 
 ## Make it yours
 
@@ -48,6 +48,30 @@ Everything is plain files; you never have to touch code.
 | Change how the Boss routes work | 🕸 Map → click a project → ✏️ Edit (or edit `office/rehber.md`) |
 | Use my own 3D design | see [docs/DESIGN.md](docs/DESIGN.md) |
 | Keep it running in the background (Mac) | `npm run service:install` |
+
+### Choosing the AI
+
+Every agent can run on a different AI, at the same time. An agent with no AI of its own uses the office default, which setup sets: Claude if it is installed, otherwise the free models.
+
+- **One agent:** 🕸 Map → the agent → edit → **AI**. Or `model:` in its file: `claude-opus-5-5`, `opencode/deepseek-v4.1-flash-free`, or `inherit` for the office default.
+- **Whole office:** 🕸 Map → the office → edit → default AI. Or `"model"` in `office.json`.
+- **One chat:** the model list at the top of the chat. Switching between Claude and another AI starts a new session that gets the chat so far as text.
+
+To connect the free models later, choose **＋ Pulsuz AI qoş…** in a chat's model list. It downloads [OpenCode](https://opencode.ai) (about 240 MB) into `.runtime/opencode`. No account or key is needed.
+
+### AI accounts
+
+🕸 Map → **You** → edit → **AI accounts** shows which account each AI uses in the office, and has a button to sign in or switch. Signing in happens in Terminal: you type the password and codes yourself. Once OpenCode is connected, the same place signs you in to ChatGPT, Gemini and others with your own subscription or key.
+
+The office has its own sign-in, separate from the Claude app and the Chrome extension. Claude in Chrome and the claude.ai connectors belong to the Claude account, so the extension must be signed in to the same account as the office. When the account changes, the office tells you in the chat and tells the agent, so it names the cause instead of saying it has no access. The check reads a local file and costs no tokens.
+
+Know before you use free models:
+
+- **Do not give them private code or data.** Some of them keep what you send and train on it: see [OpenCode's list](https://opencode.ai/docs/zen).
+- They have a usage limit, and the list of models changes. When one is full or unavailable, the chat says so: pick another.
+- The Boss cannot use them. Choose Claude for the Boss, or give tasks directly to the workers.
+- Going back to an earlier message restores files only if the project is a git repository.
+- These agents do not start sub-agents, do not read the project's `CLAUDE.md`, and treat the "auto" mode as "accept edits".
 
 ### Where things live
 
@@ -108,7 +132,9 @@ Only if you edited **engine** files by hand does the update stop and list them (
 
 - The server listens only on `127.0.0.1` (not reachable from the network), checks the `Host` header and sends no CORS headers, so other websites cannot read or drive it.
 - Hook events need a per-computer token (`.runtime/token`).
-- Agents run with your Claude Code account in your project folders. Their limits live in their rules files: read them in the 🕸 Map before giving an agent a new project.
+- Agents run in your project folders, with your Claude Code account or, if you chose one, another AI. What an agent reads goes to the company behind its AI.
+- OpenCode listens only on `127.0.0.1` with a random password, keeps its data in `.runtime/opencode`, and is not given your `~/.claude` files or the API keys in your environment.
+- Each agent's limits live in its rules file: read them in the 🕸 Map before giving an agent a new project.
 - On a server, reach it through an SSH tunnel: `ssh -L 4800:127.0.0.1:4800 your-server`.
 
 ## Contributing

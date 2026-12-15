@@ -15,6 +15,8 @@ export const HOST = '127.0.0.1';
 // port: MY_OFFICE_PORT, yoxsa office.json → "port", yoxsa 4800 (bir kompüterdə iki ofis ayrı portlarda işləyə bilir)
 const officePort = () => { try { return Number(JSON.parse(fs.readFileSync(path.join(ROOT, 'office.json'), 'utf8')).port) || 0; } catch { return 0; } };
 export const PORT = Number(process.env.MY_OFFICE_PORT || officePort() || 4800);
+/** agent faylında və office.json-da yazıla bilən model: "claude-opus-5-5", "opus" və ya "provayder/model" */
+export const MODEL_RE = /^[\w.\-[\]]{1,60}$|^[\w.-]{1,40}\/[\w.\-:/@]{1,100}$/;
 export const RUNTIME = path.join(ROOT, '.runtime');
 export const PROJECTS = path.join(ROOT, 'projects');
 const TOKEN_FILE = path.join(RUNTIME, 'token');

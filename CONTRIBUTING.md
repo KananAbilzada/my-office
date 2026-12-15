@@ -19,6 +19,7 @@ Open an **issue** (Bug report or Feature request). Screenshots and the steps to 
 
 ### Where things are
 - `server/` — the local server (Claude Agent SDK sessions, hooks, the org map and its editing: `org.mjs`, `orgedit.mjs`)
+- `server/providers/` — one file per AI (`claude.mjs`, `opencode.mjs`); `index.mjs` picks one by model id and describes what a provider must offer
 - `premium-app/` — the 3D office page (React + three.js), built into `web-premium/`
 - `web/` — the task/chat panel used inside the page
 - `scripts/` — `setup`, `office` (menu), `connect`, `service`

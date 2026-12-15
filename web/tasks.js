@@ -137,8 +137,17 @@ export function createTaskUI({ findPerson }) {
   ui.close.before(widen);
   window.addEventListener('resize', () => { if (width() > maxWidth()) setWidth(maxWidth(), false); });
 
+  // Claude-dan başqa AI-lar (server/providers/opencode.mjs): model id-si "provayder/model"
+  let aiModels = [], aiInstalled = null, modelOpts = '';
+  const setAi = (r) => { aiInstalled = r.installed; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
+  api('/api/ai', {}).then(setAi).catch(() => {});
+  // hələ söhbəti olmayan işçinin AI-ı: panel açılanda soruşulur
+  const fresh = {};
+  const askOwn = (project, agent) => api('/api/ai/own', { project, agent })
+    .then((r) => { fresh[keyOf(project, agent)] = r; if (isOpen(project, agent) && !open.conv) renderPanel(); }).catch(() => {});
   // "claude-opus-5-5" → "Opus 5.5"
   const modelName = (id) => {
+    if (id?.includes('/')) return aiModels.find((x) => x.id === id)?.name ?? id.slice(id.indexOf('/') + 1);
     const m = /claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(id ?? '');
     return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] && m[3].length < 3 ? `.${m[3]}` : ''}` : id ? `${id[0].toUpperCase()}${id.slice(1)}` : '';
   };
@@ -170,7 +179,7 @@ export function createTaskUI({ findPerson }) {
     if (!isOpen(project, agent, conv)) rewinding = null;
     if (!isOpen(project, agent)) viewTask = null;
     open = { project, agent, conv };
-    if (conv) lastSeen[keyOf(project, agent)] = conv;
+    if (conv) lastSeen[keyOf(project, agent)] = conv; else askOwn(project, agent);
     ui.panel.hidden = false;
     // eni özünüz seçməmisinizsə: oxunacaq cavab varsa geniş, yoxsa dar açılır
     if (!savedWidth()) setWidth((chats[convKey(project, agent, conv)] ?? []).some((m) => m.role === 'assistant') ? WIDE : NARROW, false);
@@ -472,22 +481,31 @@ export function createTaskUI({ findPerson }) {
 
   // söhbətin modeli: işçinin öz modeli (agent faylı) və ya bu söhbət üçün seçilən (Fable, Opus...) — növbəti mesajdan işlənir
   const MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+  const CONNECT = '+connect';
   const modelSel = el('select', 'tp-model');
   modelSel.title = 'Bu söhbətin modeli (birincisi işçinin öz modelidir) — növbəti mesajdan işlənir';
   modelSel.style.flex = '0 1 auto';
   ui.mode.after(modelSel);
-  let modelOpts = '';
   function renderModelSel(st, locked) {
     // yalnız model adı ("Opus 5.5"): birinci seçim işçinin öz modelidir, siyahıda o ad təkrarlanmır
     const own = st.ownModel ? modelName(st.ownModel) : 'Standart';
     const list = MODELS.filter(([id, name]) => name !== own || id === st.pick);
-    const sig = `${own}|${list.map(([id]) => id).join()}`;
+    const boss = open?.project === OFFICE;
+    const sig = `${own}|${list.map(([id]) => id).join()}|${aiInstalled}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
     if (sig !== modelOpts) {
       modelOpts = sig;
       const first = el('option', null, own);
       first.value = '';
       first.title = 'İşçinin öz modeli';
-      modelSel.replaceChildren(first, ...list.map(([id, name]) => { const o = el('option', null, name); o.value = id; return o; }));
+      const opt = ([id, name]) => { const o = el('option', null, name); o.value = id; return o; };
+      const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
+      const ai = aiModels.filter((x) => x.name !== own || x.id === st.pick);
+      // pulsuz modellər Rəhbərdə işləmir (server/providers/opencode.mjs)
+      const free = ai.filter((x) => x.free && !boss).map((x) => [x.id, x.name]), other = ai.filter((x) => !x.free).map((x) => [x.id, x.name]);
+      modelSel.replaceChildren(first, group('Claude', list),
+        ...(other.length ? [group('Digər AI', other)] : []),
+        ...(free.length ? [group('Pulsuz AI — məxfi məlumat yazmayın', free)] : []),
+        ...(aiInstalled === false ? [opt([CONNECT, '＋ Pulsuz AI qoş…'])] : []));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -495,6 +513,14 @@ export function createTaskUI({ findPerson }) {
   modelSel.onchange = async () => {
     if (!open) return;
     const target = { project: open.project, agent: open.agent };
+    if (modelSel.value === CONNECT) {
+      modelSel.blur();
+      modelSel.value = '';
+      if (!confirm('Pulsuz AI modelləri OpenCode proqramı ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (təxminən 240 MB). Qoşulsun?')) return;
+      flash('Pulsuz AI qoşulur, bir-iki dəqiqə çəkə bilər…', 'note');
+      try { setAi(await api('/api/ai/connect', {})); flash(`Hazırdır: ${aiModels.length} model siyahıya əlavə olundu`, 'note'); } catch (e) { flash(e.message); }
+      return;
+    }
     try {
       const r = await api('/api/conv/model', { ...target, conv: open.conv, model: modelSel.value || null });
       if (r.conv && isOpen(target.project, target.agent) && r.conv !== open.conv) showConv(r.conv);
@@ -513,7 +539,7 @@ export function createTaskUI({ findPerson }) {
   function renderFast(st, task) {
     if (!ui.fast) return;
     const on = !task && !!st.fast;
-    ui.fast.hidden = tab !== 'chat'; // ⚡ bir söhbətindir, Tapşırıqlar siyahısının yox
+    ui.fast.hidden = tab !== 'chat' || st.caps?.fast === false; // ⚡ bir söhbətindir, Tapşırıqlar siyahısının yox
     ui.fast.setAttribute('aria-pressed', String(on));
     ui.fast.disabled = task || fastBusy;
     // açılıb, amma Claude "işləmir" deyir: düymə solğun, səbəb title-da
@@ -550,8 +576,8 @@ export function createTaskUI({ findPerson }) {
   jump.onclick = () => { ui.chat.scrollTo({ top: ui.chat.scrollHeight, behavior: 'smooth' }); jump.hidden = true; };
   ui.chat.addEventListener('scroll', () => { if (!jump.hidden && atBottom()) jump.hidden = true; });
 
-  function flash(text) {
-    const m = el('li', 'tp-msg error', text);
+  function flash(text, kind = 'error') {
+    const m = el('li', `tp-msg ${kind}`, text);
     ui.chat.append(m);
     m.scrollIntoView({ block: 'end' });
   }
@@ -718,7 +744,7 @@ export function createTaskUI({ findPerson }) {
     const { project, agent, conv } = open;
     const key = convKey(project, agent, conv);
     const person = findPerson(project, agent);
-    const st = (conv && states[key]) || {};
+    const st = (conv && states[key]) || (!conv && fresh[keyOf(project, agent)]) || {};
     const isLead = agent === 'main';
     renderConvs(project, agent, conv);
 

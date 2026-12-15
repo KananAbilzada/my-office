@@ -46,7 +46,7 @@ if (major < 18) die(`Node ${process.versions.node} is too old. Install the LTS v
 ok(`Node ${process.versions.node}`);
 const claude = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8' });
 if (claude.status === 0) ok('Claude Code found');
-else console.log(`  ${c.y('!')} Claude Code is not installed. The office runs your agents with your Claude account:\n    install it from https://claude.com/claude-code and run ${c.b('claude')} once to log in.`);
+else console.log(`  ${c.y('!')} Claude Code is not installed. You can use free AI models instead (next questions), or\n    install it from https://claude.com/claude-code and run ${c.b('claude')} once to log in.`);
 
 // 2. packages and the office page
 step('Installing packages (first time takes a few minutes)');
@@ -79,6 +79,22 @@ if (fs.existsSync(OFFICE)) {
   office.ownerName = await ask('Your name', office.ownerName);
   office.name = await ask('Office name', office.ownerName && office.ownerName !== 'You' ? `${office.ownerName}'s Office` : office.name);
   office.bossName = await ask('Name of the Boss (the agent who hands out tasks)', office.bossName);
+}
+// the office's default AI: every agent without its own model uses it
+if (!fs.existsSync(OFFICE)) {
+  const found = claude.status === 0;
+  const pick = await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = free models (OpenCode, about 240 MB)`, found ? '1' : '2');
+  if (pick.trim() === '2') {
+    step('Connecting the free models');
+    const { opencode } = await import('../server/providers/opencode.mjs');
+    const free = (await opencode.connect()).filter((m) => m.free);
+    opencode.stop(); // the office starts it again when it needs it
+    const model = free.find((m) => /deepseek/.test(m.id)) ?? free[0];
+    if (!model) die('No free model is available right now. Run this again and choose Claude.');
+    office.model = model.id;
+    ok(`Default AI: ${model.name} (free). Do not give free models private data.`);
+    console.log(`  ${c.y('!')} The Boss cannot use free models. Give tasks directly to your agents, or choose Claude for the Boss later.`);
+  } else ok('Default AI: Claude');
 }
 if (!office.port) {
   let port = 4800;

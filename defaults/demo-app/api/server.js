@@ -1,5 +1,5 @@
 // Tiny demo API: node api/server.js → http://127.0.0.1:3001/hello
-const http = require('node:http');
+import http from 'node:http';
 http.createServer((req, res) => {
   res.setHeader('access-control-allow-origin', '*');
   if (req.url === '/hello') return res.end(JSON.stringify({ message: 'Hello from the API' }));

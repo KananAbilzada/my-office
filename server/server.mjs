@@ -16,6 +16,9 @@ import crypto from 'node:crypto';
 import { ROOT, HOST, PORT, PROJECTS, RUNTIME, ensureToken, ensureUserFiles } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
+import { PROVIDERS, providerOf } from './providers/index.mjs';
+import { officeMcp } from './providers/opencode.mjs';
+import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
 import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySession } from './agentlog.mjs';
 import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel } from './office.mjs';
@@ -112,6 +115,7 @@ function broadcast(msg) {
 }
 
 const tasks = createTasks({
+  onHook: (ev) => acceptEvent(ev),
   // ofisin özü yaratdığı hadisələr (məs. dayandırılan işçinin sonu) tapşırıq tarixçəsinə də düşür
   broadcast: (msg) => { if (msg.type === 'event' && msg.ev.stopped) history.observe(msg.ev); broadcast(msg); },
   getProject: (id) => (id === OFFICE_ID ? officeProject() : projects.find((p) => p.id === id && !p.error)),
@@ -368,6 +372,25 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
         return json(res, 200, { ok: true, ...(await tasks.setFast(b.project, checkAgent(b.project, b.agent), convId(b.conv), !!b.on)) });
+      // AI siyahısı: Claude modelləri paneldədir, qalanlarını OpenCode verir (quraşdırılıbsa)
+      case '/api/ai':
+        return json(res, 200, { installed: PROVIDERS.opencode.installed(), models: await PROVIDERS.opencode.models() });
+      // hələ söhbəti olmayan işçi hansı AI ilə başlayacaq
+      case '/api/ai/own': {
+        const office = officeSettings().model;
+        const model = agentModel(b.project, checkAgent(b.project, b.agent), office) ?? office ?? null;
+        return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
+      }
+      // istifadəçi “Pulsuz AI qoş” basdı: OpenCode quraşdırılır və açılır
+      case '/api/ai/connect':
+        return json(res, 200, { installed: true, models: await PROVIDERS.opencode.connect() });
+      // AI hesabları paneli: hansı AI hansı hesabla (yerli fayl, token getmir)
+      case '/api/ai/accounts':
+        return json(res, 200, { accounts: accounts() });
+      // "Daxil ol / Hesabı dəyiş": Terminal-da giriş açılır (macOS); başqa sistemdə əmr qaytarılır
+      case '/api/ai/login':
+        if (!['claude', 'opencode'].includes(b.id) || (b.id === 'opencode' && !PROVIDERS.opencode.installed())) return json(res, 400, { error: 'bu AI hələ qoşulmayıb' });
+        return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
       case '/api/conv/delete':
@@ -498,6 +521,31 @@ function serveFile(res, baseDir, rel) {
   });
 }
 
+// sessiya hadisəsi (Claude hook-u və ya başqa provayder): işçiyə bağlanır, tarixçəyə və ofisə gedir
+function acceptEvent(ev) {
+  const project = ev && typeof ev.hook === 'string' ? projectOf(ev.cwd) : null;
+  if (project) {
+    ev.project = project.id;
+    // ofisdən birbaşa agentə verilmiş sessiyanın hadisələri həmin agentə aiddir
+    const direct = tasks.agentForSession(ev.session_id);
+    // terminalda/Claude app-da birbaşa işçinin qovluğunda açılmış sessiya
+    const owner = direct && direct !== 'main' ? direct : (direct ? null : workerForSession(project, ev));
+    // sessiyanın sahibi: işçinin köməkçi sub-agenti (web-fetch, Explore...) layihədə yoxdursa,
+    // onun işi Rəhbərə yox, bu işçiyə yazılır
+    if (owner) ev.owner = owner;
+    if (owner && !ev.agent_type) ev.agent_type = owner;
+    // işçinin başqa söhbəti hələ işləyir: bu söhbətin bitməsi onu "Idle" etməməlidir
+    if (ev.hook === 'Stop' && tasks.busyElsewhere(ev.session_id)) ev.busy = true;
+    ev.t = Date.now();
+    tasks.observe(ev);
+    history.observe(ev);
+    recent.push(ev);
+    if (recent.length > 300) recent.shift();
+    saveEvents();
+    broadcast({ type: 'event', ev });
+  }
+}
+
 const server = http.createServer((req, res) => {
   if (!ALLOWED_HOSTS.has(req.headers.host)) return void res.writeHead(421).end('Yanlış host');
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -508,31 +556,22 @@ const server = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; if (body.length > 64_000) req.destroy(); });
     req.on('end', () => {
       try {
-        const ev = JSON.parse(body);
-        const project = ev && typeof ev.hook === 'string' ? projectOf(ev.cwd) : null;
-        if (project) {
-          ev.project = project.id;
-          // ofisdən birbaşa agentə verilmiş sessiyanın hadisələri həmin agentə aiddir
-          const direct = tasks.agentForSession(ev.session_id);
-          // terminalda/Claude app-da birbaşa işçinin qovluğunda açılmış sessiya
-          const owner = direct && direct !== 'main' ? direct : (direct ? null : workerForSession(project, ev));
-          // sessiyanın sahibi: işçinin köməkçi sub-agenti (web-fetch, Explore...) layihədə yoxdursa,
-          // onun işi Rəhbərə yox, bu işçiyə yazılır
-          if (owner) ev.owner = owner;
-          if (owner && !ev.agent_type) ev.agent_type = owner;
-          // işçinin başqa söhbəti hələ işləyir: bu söhbətin bitməsi onu "Idle" etməməlidir
-          if (ev.hook === 'Stop' && tasks.busyElsewhere(ev.session_id)) ev.busy = true;
-          ev.t = Date.now();
-          tasks.observe(ev);
-          history.observe(ev);
-          recent.push(ev);
-          if (recent.length > 300) recent.shift();
-          saveEvents();
-          broadcast({ type: 'event', ev });
-        }
+        acceptEvent(JSON.parse(body));
       } catch {}
       res.writeHead(204).end();
     });
+    return;
+  }
+
+  // ofis alətləri OpenCode işçiləri üçün (yalnız öz OpenCode serverimiz, gizli açarla)
+  if (url.pathname === '/mcp/opencode') {
+    if (req.method !== 'POST') return void res.writeHead(405).end();
+    readJson(req, 200_000).then(async (m) => {
+      const r = await officeMcp(req.headers, m);
+      if (!r) return void res.writeHead(401).end();
+      if (m.id === undefined) return void res.writeHead(202).end();
+      json(res, 200, r);
+    }).catch((e) => json(res, 400, { error: e.message }));
     return;
   }
 

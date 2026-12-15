@@ -8,6 +8,7 @@ import os from 'node:os';
 import { ROOT, agentsDir } from './lib.mjs';
 import { officeSettings } from './building.mjs';
 import { fillNames } from './names.mjs';
+import { providerOf } from './providers/index.mjs';
 import { parseAgent, isLimitsTitle, limitLines, readOfficeRules, listTemplates, listDesigns } from './orgedit.mjs';
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -135,6 +136,7 @@ export function buildOrg({ projects, states = [] }) {
       const md = parseMd(raw);
       const doc = parseAgent(raw);
       const mdl = md.fm.model && md.fm.model !== 'inherit' ? md.fm.model : model;
+      const isClaude = providerOf(mdl).id === 'claude'; // Chrome, konnektorlar və skill-lər yalnız Claude işçilərindədir
       const limitsSec = md.sections.filter((s) => isLimitsTitle(s.title));
       const limits = limitsSec.flatMap((s) => s.body.split('\n').filter((l) => /^\s*[-*\d]/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim())).filter(Boolean);
       const mates = people.filter((x) => x.agent !== person.agent);
@@ -148,18 +150,19 @@ export function buildOrg({ projects, states = [] }) {
         rules: md.sections,
         limits,
         access: [
-          { label: 'Fayllar və terminal (Claude Code alətləri)', detail: `İş qovluğu: ${ownDir}${person.dir ? ` (sessiya ${home(p.path)}-də başlayır, qaydalar onu öz qovluğu ilə məhdudlaşdırır)` : ''}`, ok: true },
+          { label: `Fayllar və terminal (${isClaude ? 'Claude Code' : 'OpenCode'} alətləri)`, detail: `İş qovluğu: ${ownDir}${person.dir ? ` (sessiya ${home(p.path)}-də başlayır, qaydalar onu öz qovluğu ilə məhdudlaşdırır)` : ''}`, ok: true },
           { label: 'Təhlükəli addımlarda icazə', detail: 'Söhbətin rejimindən asılıdır (default: soruşur; paneldən dəyişilir)', ok: true },
           { label: 'ask_teammate', detail: mates.length ? `Yaza bilər: ${mates.map((x) => x.name).join(', ')}` : 'Komanda yoldaşı yoxdur', ok: mates.length > 0 },
           ...(person.teamLead ? [{ label: 'Komandaya iş paylamaq', detail: 'Alt-agent (Task) kimi və ya ask_teammate ilə — hamıya tapşırıq verə bilər', ok: true }] : []),
-          { label: 'Claude in Chrome', detail: 'Sizin Chrome-unuz (açdığı tab-ları sonda bağlayır)', ok: chrome },
-          { label: 'claude.ai konnektorları + pluginlər, skill-lər, CLAUDE.md', detail: 'Hesabınızdakı və layihədəki hər şey yüklənir', ok: true },
-          ...(skills.length ? [{ label: 'Layihə skill-ləri', detail: skills.join(', '), ok: true }] : []),
+          { label: 'Claude in Chrome', detail: 'Sizin Chrome-unuz (açdığı tab-ları sonda bağlayır)', ok: chrome && isClaude },
+          { label: 'claude.ai konnektorları + pluginlər, skill-lər, CLAUDE.md', detail: isClaude ? 'Hesabınızdakı və layihədəki hər şey yüklənir' : 'Yalnız Claude ilə işləyən işçilərdə var', ok: isClaude },
+          ...(isClaude && skills.length ? [{ label: 'Layihə skill-ləri', detail: skills.join(', '), ok: true }] : []),
         ],
         live: liveOf(states, p.id, person.agent),
         // xəritədə redaktə üçün: faylın öz bölmələri (## başlıqlar), qadağalar ayrıca
         edit: {
           description: md.fm.description ?? '',
+          model: md.fm.model ?? 'inherit',
           limits: limitLines(doc),
           sections: doc.sections.filter((s) => !isLimitsTitle(s.title)),
         },
@@ -186,7 +189,7 @@ export function buildOrg({ projects, states = [] }) {
     office: settings.name ?? 'Office',
     generated: Date.now(),
     defaults: { model, effort, chrome, compactWindow: settings.compactWindow ?? null },
-    settings: { name: settings.name ?? '', ownerName: settings.ownerName ?? '', bossName: settings.bossName ?? '', design: settings.design ?? 'demo' },
+    settings: { name: settings.name ?? '', ownerName: settings.ownerName ?? '', bossName: settings.bossName ?? '', design: settings.design ?? 'demo', model: settings.model ?? '' },
     templates: listTemplates(),
     designs: listDesigns(),
     nodes, edges,

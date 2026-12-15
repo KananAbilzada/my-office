@@ -96,8 +96,9 @@ export function createChangeTracker(root) {
       }
     } else if (block.name === 'Write') {
       // alət hələ işləməyib: köhnə məzmunu indi oxuyuruq
-      let old = null;
-      try { old = fs.readFileSync(file, 'utf8'); } catch {}
+      // (previous: provayder köhnə məzmunu özü verir — OpenCode hadisəsi fayl yazılandan sonra da gələ bilər)
+      let old = input.previous ?? null;
+      if (!('previous' in input)) try { old = fs.readFileSync(file, 'utf8'); } catch {}
       created = old == null;
       rows = diffLines(lines(old), lines(input.content));
     } else if (block.name === 'NotebookEdit') {

@@ -6,7 +6,7 @@
 //   office.json                          ofisin adı, Rəhbərin və köməkçinin adı, dizayn, otaqlar
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, PROJECTS, agentsDir, listProjects, projectFile, projectDir } from './lib.mjs';
+import { ROOT, MODEL_RE, PROJECTS, agentsDir, listProjects, projectFile, projectDir } from './lib.mjs';
 
 export const OFFICE_FILE = path.join(ROOT, 'office.json');
 export const TEMPLATES = path.join(ROOT, 'templates', 'agents');
@@ -45,6 +45,7 @@ export function updateOffice(patch) {
     const v = oneLine(patch[k], 60);
     if (!v) delete o[k]; else o[k] = v;
   }
+  if (patch.model !== undefined && MODEL_RE.test(patch.model)) o.model = patch.model;
   if (o.design && !/^[\w-]{1,40}$/.test(o.design)) fail('design: letters, digits, - and _ only');
   writeJson(OFFICE_FILE, o);
   return o;
@@ -108,7 +109,7 @@ export function updateAgent(project, agent, patch) {
   if (patch.name !== undefined) person.name = oneLine(patch.name, 40) || person.name;
   if (patch.role !== undefined) person.role = oneLine(patch.role, 60) || person.role;
   if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 2000));
-  if (patch.model !== undefined) fmSet(doc.fm, 'model', /^[\w.\-[\]]{1,60}$/.test(patch.model) ? patch.model : 'inherit');
+  if (patch.model !== undefined) fmSet(doc.fm, 'model', MODEL_RE.test(patch.model) ? patch.model : 'inherit');
 
   if (Array.isArray(patch.sections)) {
     const misplaced = patch.sections.find((s) => isLimitsTitle(s.title));
