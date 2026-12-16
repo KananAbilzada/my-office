@@ -5,6 +5,7 @@ AI agentləriniz üçün 3D ofis: **Claude** və **ChatGPT**, hər biri öz rəs
 - **Rəhbər** — bütün ofis üçün bir nəfər: tapşırığı oxuyub düzgün işçiyə verir.
 - **İşçilər** — AI agentləri; hər birinin öz qovluğu, qaydaları, qadağaları və istəsəniz öz AI-ı var.
 - **🕸 Xəritə** — kim kimə tabedir, kimin hansı qaydası, qadağası və access-i var (canlı); elə oradan dəyişmək də olur.
+- **Agent Activity** — işçilər layihələrə görə qruplaşıb: işləyən layihə və işçilər yuxarıda, hər qrup bir kliklə yığılır.
 
 ![İlk açılışda ofis: demo dizaynda Demo Studio komandası](docs/screenshots/office.jpg)
 
