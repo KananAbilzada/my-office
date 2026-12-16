@@ -5,6 +5,7 @@
 - **Rəhbər** — bütün ofis üçün bir nəfər: tapşırığı oxuyub düzgün işçiyə verir.
 - **İşçilər** — Claude Code agentləri; hər birinin öz qovluğu, qaydaları və qadağaları var.
 - **🕸 Xəritə** — kim kimə tabedir, kimin hansı qaydası, qadağası və access-i var (canlı); elə oradan dəyişmək də olur.
+- **Agent Activity** — işçilər layihələrə görə qruplaşıb: işləyən layihə və işçilər yuxarıda, hər qrup bir kliklə yığılır.
 
 ![İlk açılışda ofis: demo dizaynda Demo Studio komandası](docs/screenshots/office.jpg)
 

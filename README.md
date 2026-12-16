@@ -5,6 +5,7 @@ A 3D office for your **Claude Code** agents. Each of your projects is a room, ea
 - **Boss** — one for the whole office: reads your task and hands it to the right worker.
 - **Workers** — Claude Code agents, each with their own folder, rules and limits.
 - **🕸 Map** — who reports to whom, every rule, limit and access, live — and you can edit it right there.
+- **Agent Activity** — every worker grouped by project: busy projects and busy workers on top, each group folds away with a click.
 
 ![The office on first start: the Demo Studio team in the built-in demo design](docs/screenshots/office.jpg)
 
