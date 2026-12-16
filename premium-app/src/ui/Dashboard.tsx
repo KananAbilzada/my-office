@@ -1,5 +1,5 @@
 import { pasteToLead, sendToLead } from '../myoffice/TaskBridge';
-import { LEAD } from '../myoffice/config';
+import { LEAD, personOf } from '../myoffice/config';
 import { useMemo, useState } from 'react';
 import { useOffice, selectProject } from '../store/useOffice';
 import { AGENT_IDS } from '../core/types';
@@ -77,36 +77,86 @@ function Stats() {
 
 const BUSY_RANK: Record<string, number> = { working: 0, thinking: 0, error: 1, completed: 2 };
 
-function AgentActivity() {
-  const agents = useOffice((s) => s.agents);
-  const tasks = useOffice((s) => s.tasks);
+// Agent Activity: agentlər otaqlara (layihələrə) görə qruplaşır; Rəhbər ofis qrupundadır.
+// İşləyən qrup yuxarıda, qrupun içində işləyənlər yuxarıda; qrupu başlığa basıb yığmaq olar (yadda qalır).
+const ACTIVE = ['working', 'thinking', 'error'];
+const COLLAPSE_KEY = 'myoffice.activity.collapsed';
+const readCollapsed = (): Record<string, boolean> => {
+  try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '{}'); } catch { return {}; }
+};
+
+function AgentRow({ id }: { id: string }) {
+  const a = useOffice((s) => s.agents[id]);
+  const t = useOffice((s) => (a?.currentTaskId ? s.tasks[a.currentTaskId] : undefined));
   const select = useOffice((s) => s.select);
   const selected = useOffice((s) => s.selectedId);
   return (
+    <button onClick={() => select(id)}
+      className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/6 ${selected === id ? 'bg-white/8' : ''}`}>
+      <AgentBadge id={id} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[13px] font-semibold">{a.name} <span className="font-normal text-muted">· {PROFILES[id].role.replace(' Agent', '')}</span></span>
+          <StatusPill status={a.status} />
+        </div>
+        <div className="mt-1 flex items-center gap-2">
+          <span className="truncate text-[11px] text-muted">{t ? t.title : a.place === 'meeting' ? 'In the meeting room' : a.place === 'coffee' ? 'Coffee break' : a.place === 'security' ? 'In Cyber Security' : '—'}</span>
+        </div>
+        {t && <div className="mt-1"><Progress value={t.progress} color={a.color} h={4} /></div>}
+      </div>
+    </button>
+  );
+}
+
+function AgentActivity() {
+  const agents = useOffice((s) => s.agents);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = (k: string) => setCollapsed((c) => {
+    const n = { ...c, [k]: !c[k] };
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(n)); } catch { /* yaddaş yoxdursa, sadəcə bu sessiyada */ }
+    return n;
+  });
+  const groups = useMemo(() => {
+    const byKey = new Map<string, { key: string; name: string; ids: string[]; order: number }>();
+    AGENT_IDS.forEach((id, i) => {
+      if (agents[id].vacant) return;
+      const p = personOf(id);
+      const key = id === LEAD || !p ? '__office' : p.project;
+      const name = key === '__office' ? 'Ofis' : p!.roomName || p!.project;
+      const g = byKey.get(key) ?? { key, name, ids: [], order: key === '__office' ? -1 : i };
+      g.ids.push(id);
+      byKey.set(key, g);
+    });
+    return [...byKey.values()].map((g) => {
+      // işləyənlər yuxarıda: işləyir/düşünür/xəta → yenicə bitirib → qalanlar (öz sırası ilə)
+      const ids = g.ids.map((id, i) => ({ id, i, rank: BUSY_RANK[agents[id].status] ?? 9 }))
+        .sort((x, y) => x.rank - y.rank || x.i - y.i).map((x) => x.id);
+      const active = ids.filter((id) => ACTIVE.includes(agents[id].status)).length;
+      return { ...g, ids, active };
+    }).sort((x, y) => (x.key === '__office' ? -1 : y.key === '__office' ? 1 : 0) || (y.active > 0 ? 1 : 0) - (x.active > 0 ? 1 : 0) || x.order - y.order);
+  }, [agents]);
+  return (
     <Section title="Agent Activity">
-      <div className="flex flex-col gap-1">
-        {AGENT_IDS.filter((id) => !agents[id].vacant)
-          // işləyənlər yuxarıda: işləyir/düşünür/xəta → yenicə bitirib → qalanlar (öz sırası ilə)
-          .map((id, i) => ({ id, i, rank: BUSY_RANK[agents[id].status] ?? 9 }))
-          .sort((x, y) => x.rank - y.rank || x.i - y.i)
-          .map(({ id }) => {
-          const a = agents[id];
-          const t = a.currentTaskId ? tasks[a.currentTaskId] : undefined;
+      <div className="flex flex-col gap-2">
+        {groups.map((g) => {
+          const shut = !!collapsed[g.key];
           return (
-            <button key={id} onClick={() => select(id)}
-              className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/6 ${selected === id ? 'bg-white/8' : ''}`}>
-              <AgentBadge id={id} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[13px] font-semibold">{a.name} <span className="font-normal text-muted">· {PROFILES[id].role.replace(' Agent', '')}</span></span>
-                  <StatusPill status={a.status} />
+            <div key={g.key} className="flex flex-col gap-1">
+              <button onClick={() => toggle(g.key)} title={shut ? 'Qrupu aç' : 'Qrupu yığ'}
+                className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-[10.5px] font-semibold uppercase tracking-wider text-muted hover:bg-white/5">
+                <span className={`inline-block w-2.5 transition-transform ${shut ? '' : 'rotate-90'}`}>▸</span>
+                <span className="truncate">{g.name}</span>
+                <span className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-bold tabular-nums normal-case tracking-normal"
+                  style={{ color: g.active ? '#22c55e' : undefined, background: g.active ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.05)' }}>
+                  {g.active ? `${g.active}/${g.ids.length} işləyir` : g.ids.length}
+                </span>
+              </button>
+              {!shut && (
+                <div className="flex flex-col gap-1 border-l border-white/8 pl-1.5">
+                  {g.ids.map((id) => <AgentRow key={id} id={id} />)}
                 </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="truncate text-[11px] text-muted">{t ? t.title : a.place === 'meeting' ? 'In the meeting room' : a.place === 'coffee' ? 'Coffee break' : a.place === 'security' ? 'In Cyber Security' : '—'}</span>
-                </div>
-                {t && <div className="mt-1"><Progress value={t.progress} color={a.color} h={4} /></div>}
-              </div>
-            </button>
+              )}
+            </div>
           );
         })}
       </div>
