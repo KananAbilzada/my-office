@@ -41,6 +41,10 @@ function identityOf(project, agent) {
   return `Your name is ${who.name}${who.role ? ` (${who.role})` : ''}: you work in the user's office (My Office) on the "${project.name || project.id}" project. When you introduce yourself or are asked your name, say ${who.name}, not the name of the program you run in.`;
 }
 
+// Claude hesabı ilə bağlı xətalar (SDK assistant mesajının error sahəsi): istifadəçiyə nə etməli olduğunu deyirik
+const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'verification_required']);
+const AUTH_TEXT = 'Claude hesabına giriş lazımdır: girişin vaxtı bitib və ya hesabdan çıxılıb. 🕸 Xəritə → Siz → Redaktə → “AI hesabları” → Claude → “Daxil ol” (və ya “Hesabı dəyiş”), sonra mesajı yenidən göndərin.';
+
 // cavab bitəndən sonra Claude-un növbəti mesaj təklifini (prompt_suggestion) ən çox bu qədər gözləyirik
 const SUGGEST_WAIT = 15_000;
 // /goal dövrəsi: bir cavabın içində işçi bu qədər ardıcıl alət çağırmadan "bitirir", amma /goal yoxlayıcısı (Stop hook)
@@ -465,6 +469,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // /goal dövrəsi qoruyucusu: bu cavabda ardıcıl neçə Claude mesajı alətsiz bitdi (SDK active_goal göndərmir:
     // eyni cavabın içində alətsiz mesajın ardınca yenə Claude mesajı gəlirsə, onu Stop hook geri qaytarıb)
     let goalIdle = 0, goalMsg = null;
+    let authFailed = false;
     // cavab bitdi və köməkçi qalmadı: bir az gözləyib prosesi bağlayırıq (köməkçinin xəbəri yeni cavab başlada bilər)
     let closeTimer = null;
     // təklif result-dan bir az sonra gəlir: proses o vaxta qədər açıq qalır (ən çox SUGGEST_WAIT ms)
@@ -547,7 +552,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
             if (ctx && Math.abs(ctx - (c.ctx ?? 0)) >= 2000) { c.ctx = ctx; publishState(c); }
           }
           const text = m.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-          if (text) say(c, 'assistant', text);
+          // girişin vaxtı bitib və ya hesabdan çıxılıb: Claude bunu ingiliscə "cavab" kimi yazır, sonra proses kod 1 ilə çıxır
+          if (AUTH_ERRORS.has(m.error)) { authFailed = true; say(c, 'error', AUTH_TEXT); }
+          else if (text) say(c, 'assistant', text);
           // SDK bir Claude mesajının bloklarını ayrı-ayrı göndərə bilər (eyni message.id): id-yə görə sayırıq
           if (m.message.content.some((b) => b.type === 'tool_use')) { goalIdle = 0; goalMsg = null; }
           else if (m.message.id && m.message.id !== goalMsg) {
@@ -606,7 +613,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     } catch (e) {
       // dayandıranda SDK da xəta atır, dayandırılmış proses bağlananda da Claude kod 1 ilə çıxır:
       // bu, sizin əmrinizdir, xəta deyil
-      if (!c.stopping && !(stoppedLast && !c.turn)) say(c, 'error', e.plain ? e.message : `${provider.label} işə düşmədi: ${e.message}`);
+      if (!c.stopping && !authFailed && !(stoppedLast && !c.turn)) say(c, 'error', e.plain ? e.message : `${provider.label} işə düşmədi: ${e.message}`);
       if (fresh && !started) c.sessionId = null; // sessiya heç başlamayıbsa, növbəti dəfə yenisi açılsın
     } finally {
       clearTimeout(closeTimer);
