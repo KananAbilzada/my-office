@@ -33,6 +33,14 @@ function agentPrompt(projectId, agent) {
   } catch { return none; }
 }
 
+// Claude olmayan AI-lar (Gemini, ChatGPT) öz proqramlarının adı ilə tanış olur ("Mən Antigravity-yəm"):
+// işçinin ofisdəki adı agent faylında yox, project.json → people-dadır, ona görə təlimatın əvvəlinə yazılır
+function identityOf(project, agent) {
+  const who = !project.office && project.people?.find((x) => x.agent === agent);
+  if (!who?.name) return '';
+  return `Your name is ${who.name}${who.role ? ` (${who.role})` : ''}: you work in the user's office (My Office) on the "${project.name || project.id}" project. When you introduce yourself or are asked your name, say ${who.name}, not the name of the program you run in.`;
+}
+
 // cavab bitəndən sonra Claude-un növbəti mesaj təklifini (prompt_suggestion) ən çox bu qədər gözləyirik
 const SUGGEST_WAIT = 15_000;
 // /goal dövrəsi: bir cavabın içində işçi bu qədər ardıcıl alət çağırmadan "bitirir", amma /goal yoxlayıcısı (Stop hook)
@@ -420,7 +428,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // Claude olmayan provayderlər üçün: işçinin təlimatı, adı və ofis hadisələri (Claude-da bunu systemPrompt və hook-lar edir)
         ...(provider.id !== 'claude' ? {
-          instructions: role.body,
+          instructions: [identityOf(project, c.agent), role.body].filter(Boolean).join('\n\n'),
           agentName: `${project.id}-${c.agent}`,
           ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
         } : {}),
