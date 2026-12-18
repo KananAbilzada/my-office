@@ -13,6 +13,8 @@ A 3D office for your AI agents: **Claude**, **ChatGPT** and **Gemini**, each on 
 |---|---|
 | ![Map](docs/screenshots/map.jpg) | ![Editing an agent](docs/screenshots/map-edit.jpg) |
 
+🎬 **1-minute demo:** [watch the video](docs/video/my-office-promo.mp4) (vertical, for phones: [here](docs/video/my-office-promo-vertical.mp4)). Music: "Christmas Spirit" by Shane Ivers (edited), https://www.silvermansound.com, CC BY 4.0.
+
 > Azərbaycanca: [README.az.md](README.az.md)
 >
 > Note: the office interface is in Azerbaijani for now; an English interface is planned.

@@ -13,6 +13,8 @@ AI agentləriniz üçün 3D ofis: **Claude**, **ChatGPT** və **Gemini**, hər b
 |---|---|
 | ![Xəritə](docs/screenshots/map.jpg) | ![Redaktə](docs/screenshots/map-edit.jpg) |
 
+🎬 **1 dəqiqəlik video:** [videoya baxın](docs/video/my-office-promo.mp4) (telefon üçün şaquli: [burada](docs/video/my-office-promo-vertical.mp4)). Musiqi: "Christmas Spirit", Shane Ivers (redaktə olunub), https://www.silvermansound.com, CC BY 4.0.
+
 ## Tez başlamaq (kod bilmək lazım deyil)
 
 Lazımdır:
