@@ -62,7 +62,7 @@ Every agent can run on a different AI, at the same time. Each AI runs on its mak
 
 An agent with no AI of its own uses the office default, which setup sets.
 
-- **One agent:** 🕸 Map → the agent → edit → **AI**. Or `model:` in its file: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, or `inherit` for the office default.
+- **One agent:** 🕸 Map → click the agent → **AI** at the top of its panel (the Boss too). Or `model:` in its file (the Boss: `"agentModels": { "main": ... }` in `office.json`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, or `inherit` for the office default.
 - **Whole office:** 🕸 Map → the office → edit → default AI. Or `"model"` in `office.json`.
 - **One chat:** the model list at the top of the chat. Switching between AIs starts a new session that gets the chat so far as text.
 

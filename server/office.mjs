@@ -23,6 +23,12 @@ function agentDescription(projectId, agent) {
   } catch { return ''; }
 }
 
+// Ofisin öz agentlərinin (Rəhbər...) modeli: office.json → "agentModels" ({ "main": "gemini/gemini-4-neon" }); yoxdursa null (ofisin standartı)
+export function officeAgentModel(settings, agent) {
+  const m = settings?.agentModels?.[agent];
+  return typeof m === 'string' && m && m !== 'inherit' ? m : null;
+}
+
 /**
  * İşçinin öz modeli (agents/<agent>.md → "model:"), birbaşa söhbətdə də işlənsin deyə.
  * "inherit" və ya yoxdursa null (ofisin standart modeli). "opus" yazılıbsa və ofisin modeli Opus-dursa, o versiya qalır.

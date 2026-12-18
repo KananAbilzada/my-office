@@ -21,7 +21,7 @@ import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
 import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySession } from './agentlog.mjs';
-import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel } from './office.mjs';
+import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel } from './office.mjs';
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
 import { servePortal, applyFeedback } from './portal.mjs';
@@ -122,8 +122,8 @@ const tasks = createTasks({
   storeFile: path.join(RUNTIME, 'tasks.json'),
   // standart model və effort: office.json → "model", "effort" (hər tapşırıqda yenidən oxunur)
   defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome }; },
-  // işçinin öz modeli (agents/<agent>.md → model:; "inherit" → office.json-dakı model)
-  modelFor: (c) => agentModel(c.project, c.agent, officeSettings().model),
+  // işçinin öz modeli (agents/<agent>.md → model:; "inherit" → office.json-dakı model). Rəhbər: office.json → agentModels.main
+  modelFor: (c) => (c.project === OFFICE_ID ? officeAgentModel(officeSettings(), c.agent) : agentModel(c.project, c.agent, officeSettings().model)),
   // uzun söhbət ~250k pəncərədə avtomatik sıxışdırılır (1M-ə qədər böyüməsin): office.json → "compactWindow"
   compactWindow: () => officeSettings().compactWindow,
   sessionOptions: (c) => (c.project === OFFICE_ID ? rehberOptions({ projects, assign: handoff })
@@ -385,7 +385,8 @@ async function handleApi(req, res, pathname) {
       // hələ söhbəti olmayan işçi hansı AI ilə başlayacaq
       case '/api/ai/own': {
         const office = officeSettings().model;
-        const model = agentModel(b.project, checkAgent(b.project, b.agent), office) ?? office ?? null;
+        const agent = checkAgent(b.project, b.agent);
+        const model = (b.project === OFFICE_ID ? officeAgentModel(officeSettings(), agent) : agentModel(b.project, agent, office)) ?? office ?? null;
         return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
       }
       // istifadəçi “＋ ChatGPT qoş” / “＋ Gemini qoş” basdı: mühərrik quraşdırılır və giriş brauzerdə açılır

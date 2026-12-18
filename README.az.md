@@ -60,7 +60,7 @@ Hər işçi başqa AI ilə işləyə bilər, hamısı eyni vaxtda. Hər AI-ı ş
 
 Öz AI-ı seçilməyən işçi ofisin standart AI-ı ilə işləyir (quraşdırmada seçilir).
 
-- **Bir işçi:** 🕸 Xəritə → işçi → Redaktə → **AI**. Və ya işçinin faylında `model:`: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
+- **Bir işçi:** 🕸 Xəritə → işçiyə klikləyin → panelin yuxarısında **AI** (Rəhbər üçün də). Və ya işçinin faylında `model:` (Rəhbər: `office.json`-da `"agentModels": { "main": ... }`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
 - **Bütün ofis:** 🕸 Xəritə → ofis → Redaktə → standart AI. Və ya `office.json`-da `"model"`.
 - **Bir söhbət:** söhbətin yuxarısındakı model siyahısı. Başqa AI-a keçid yeni sessiya açır, əvvəlki söhbət ona mətn kimi verilir.
 

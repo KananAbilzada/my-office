@@ -46,6 +46,16 @@ export function updateOffice(patch) {
     if (!v) delete o[k]; else o[k] = v;
   }
   if (patch.model !== undefined && MODEL_RE.test(patch.model)) o.model = patch.model;
+  // ofisin öz agentlərinin (Rəhbər...) modeli: { main: "gemini/..." }; "inherit" → ofisin standartı
+  if (patch.agentModels && typeof patch.agentModels === 'object') {
+    const m = { ...(o.agentModels ?? {}) };
+    for (const [agent, v] of Object.entries(patch.agentModels)) {
+      if (!/^[\w-]{1,40}$/.test(agent)) continue;
+      if (typeof v === 'string' && v !== 'inherit' && MODEL_RE.test(v)) m[agent] = v;
+      else delete m[agent];
+    }
+    if (Object.keys(m).length) o.agentModels = m; else delete o.agentModels;
+  }
   if (o.design && !/^[\w-]{1,40}$/.test(o.design)) fail('design: letters, digits, - and _ only');
   writeJson(OFFICE_FILE, o);
   return o;

@@ -9,6 +9,7 @@ import { ROOT, agentsDir } from './lib.mjs';
 import { officeSettings } from './building.mjs';
 import { fillNames } from './names.mjs';
 import { providerOf } from './providers/index.mjs';
+import { officeAgentModel } from './office.mjs';
 import { parseAgent, isLimitsTitle, limitLines, readOfficeRules, listTemplates, listDesigns } from './orgedit.mjs';
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -92,7 +93,8 @@ export function buildOrg({ projects, states = [] }) {
   nodes.push({
     id: 'rehber', kind: 'boss', name: settings.bossName || main?.name || 'Rəhbər', role: 'Bütün ofisin Rəhbəri', color: main?.shirt ?? '#2b2f3a',
     summary: 'Heç bir layihəyə bağlı deyil. Tapşırığı alır, hansı layihə və işçiyə aid olduğunu seçir və assign_task ilə göndərir, işçi dərhal başlayır.',
-    model, effort, rulesFile: 'office/rehber.md', edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber') },
+    model: officeAgentModel(settings, 'main') ?? model, effort, rulesFile: 'office/rehber.md',
+    edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber'), model: officeAgentModel(settings, 'main') ?? 'inherit', modelAgent: 'main' },
     rules: rehber.sections,
     limits: ['Kod yazmır, fayl oxumur, əmr işlətmir', 'Layihə işini özü görmür — işçiyə verir', 'Siyahıda olmayan layihəyə (məs. qoşulmamış otaq) heç kimi göndərmir'],
     access: [

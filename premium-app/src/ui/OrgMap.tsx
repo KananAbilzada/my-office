@@ -15,7 +15,7 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; model?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string };
+  edit?: { description?: string; model?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
@@ -321,8 +321,11 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
       <div className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px] leading-relaxed">
         {node.summary && <p className="mb-3 text-ink/90">{node.summary}</p>}
 
+        {canChat && node.edit?.model !== undefined && <ModelPick node={node} onSaved={() => { fresh = true; reload(); }} />}
+
         <div className="mb-3 flex flex-wrap gap-1.5 text-[11px]">
-          {node.model && <span className="rounded-md bg-white/6 px-2 py-0.5">Model: {live?.model ?? node.model}{node.effort ? ` · ${node.effort}` : ''}</span>}
+          {node.model && !(canChat && node.edit?.model !== undefined) && <span className="rounded-md bg-white/6 px-2 py-0.5">Model: {live?.model ?? node.model}{node.effort ? ` · ${node.effort}` : ''}</span>}
+          {live?.model && canChat && node.edit?.model !== undefined && live.model !== node.model && <span className="rounded-md bg-white/6 px-2 py-0.5" title="Son söhbətdə işlənən model">Son söhbət: {live.model}</span>}
           {node.dir && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.dir}</span>}
           {node.path && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.path}</span>}
           {node.rulesFile && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono text-muted">{node.rulesFile}</span>}
@@ -509,6 +512,29 @@ function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: s
       <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
       {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
     </select>
+  );
+}
+
+// Xəritədə agentə klikləyəndə: onun standart AI-ı birbaşa seçilir (Redaktə açmadan). Yeni söhbətlər və
+// öz modeli seçilməmiş söhbətlər növbəti mesajdan bu AI ilə işləyir.
+// İşçi: agents/<agent>.md → model:. Ofisin öz agentləri (Rəhbər...): office.json → agentModels.
+function ModelPick({ node, onSaved }: { node: OrgNode; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async (model: string) => {
+    setBusy(true); setErr('');
+    try {
+      if (node.edit?.modelAgent) await post('/api/org/office', { patch: { agentModels: { [node.edit.modelAgent]: model } } });
+      else await post('/api/org/agent', { project: node.project!.slice(2), agent: node.agent, patch: { model } });
+      onSaved();
+    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mb-3">
+      <span className={`${label} !mt-0`}>AI — {node.name} standart olaraq hansı modellə işləsin</span>
+      <AiSelect value={node.edit?.model ?? 'inherit'} onChange={save} inherit="Ofisin standartı" />
+      {(busy || err) && <div className={`mt-1 text-[11.5px] ${err ? 'text-red-300' : 'text-muted'}`}>{err || 'Yadda saxlanılır…'}</div>}
+    </div>
   );
 }
 
