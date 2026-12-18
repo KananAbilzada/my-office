@@ -141,6 +141,9 @@ export function createTaskUI({ findPerson }) {
   let aiModels = [], ais = [], modelOpts = '';
   const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
   api('/api/ai', {}).then(setAi).catch(() => {});
+  // “＋ AI qoş…” pəncərəsi bağlananda (premium-app/src/ui/OrgMap.tsx → AccountsPanel) yeni modellər siyahıya düşür
+  addEventListener('office:ai-changed', () => api('/api/ai', {}).then(setAi).catch(() => {}));
+  const ADD_AI = '+ai';
   // hələ söhbəti olmayan işçinin AI-ı: panel açılanda soruşulur
   const fresh = {};
   const askOwn = (project, agent) => api('/api/ai/own', { project, agent })
@@ -500,7 +503,7 @@ export function createTaskUI({ findPerson }) {
       const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
       const other = (a) => aiModels.filter((x) => x.group === a.name && (x.name !== own || x.id === st.pick)).map((x) => [x.id, x.name]);
       modelSel.replaceChildren(first, group('Claude', list),
-        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))));
+        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))), opt([ADD_AI, '＋ AI qoş…']));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -508,6 +511,7 @@ export function createTaskUI({ findPerson }) {
   modelSel.onchange = async () => {
     if (!open) return;
     const target = { project: open.project, agent: open.agent };
+    if (modelSel.value === ADD_AI) { modelOpts = ''; renderPanel(); modelSel.blur(); dispatchEvent(new Event('office:add-ai')); return; }
     try {
       const r = await api('/api/conv/model', { ...target, conv: open.conv, model: modelSel.value || null });
       if (r.conv && isOpen(target.project, target.agent) && r.conv !== open.conv) showConv(r.conv);

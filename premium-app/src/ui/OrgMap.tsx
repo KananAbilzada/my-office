@@ -413,10 +413,16 @@ const inlineMd = (s: string) => renderMarkdown(s).replace(/^<p>|<\/p>$/g, '');
 /** TopBar düyməsi */
 export function OrgMapButton() {
   const setOpen = useOrgMap((s) => s.setOpen);
+  // söhbətin model siyahısındakı “＋ AI qoş…” (web/tasks.js) da eyni AI hesabları pəncərəsini açır
+  const [accounts, setAccounts] = useState(false);
+  useEffect(() => { const on = () => setAccounts(true); addEventListener('office:add-ai', on); return () => removeEventListener('office:add-ai', on); }, []);
   return (
+    <>
+    {accounts && <AccountsPanel onClose={() => { setAccounts(false); dispatchEvent(new Event('office:ai-changed')); }} />}
     <button onClick={() => setOpen(true)} className="panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold hover:bg-white/8" title="Ofis xəritəsi: kim kimə tabedir, qaydalar, access">
       🕸 Xəritə
     </button>
+    </>
   );
 }
 
@@ -517,7 +523,7 @@ function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: s
       {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
       <option value={ADD_AI}>＋ AI qoş…</option>
     </select>
-    {accounts && <AccountsPanel onClose={() => { setAccounts(false); loadModels(); }} />}
+    {accounts && <AccountsPanel onClose={() => { setAccounts(false); loadModels(); dispatchEvent(new Event('office:ai-changed')); }} />}
     </>
   );
 }
