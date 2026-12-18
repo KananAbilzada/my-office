@@ -51,6 +51,16 @@ export async function loadConfig(): Promise<OfficeConfig> {
 export const office = (): OfficeConfig => globalThis.__MY_OFFICE__ ?? { name: 'Office', rooms: [], people: [], projects: [] };
 export const LEAD = 'rehber';
 export const isLead = (p: OfficePerson) => p.agent === 'main';
+/** The building's hall holds this many team rooms (myoffice/wing.ts). Further projects are on the 🕸 map and in
+ *  their chat panels, but have no room and no desks in 3D (their people are not placed in the building). */
+export const BUILDING_ROOMS = 3;
+const shownRooms = () => new Set(office().rooms.slice(0, BUILDING_ROOMS).map((r) => r.toLowerCase()));
+export const inBuilding = (p: OfficePerson) => isLead(p) || shownRooms().has(String(p.roomName ?? '').toLowerCase());
+/** A project whose room is not in the building: its events are not shown in 3D. */
+export const offBuilding = (projectId: string) => {
+  const p = office().projects.find((x) => x.id === projectId);
+  return !!p && !shownRooms().has(String(p.room ?? '').toLowerCase());
+};
 /** The person a hook event belongs to: a project's sub-agent, or the office's one Rəhbər. */
 export const keyFor = (project: string, agent?: string | null) => (!agent || agent === 'main' ? LEAD : `${project}:${agent}`);
 export const personOf = (key: string) => office().people.find((p) => p.key === key);

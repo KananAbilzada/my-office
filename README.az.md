@@ -37,7 +37,7 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 
 | İstəyirəm… | Belə edin |
 |---|---|
-| Öz layihəmi (otaq) əlavə edim | `npm run office` → **Add a project**, layihə qovluğunu terminala sürüşdürün |
+| Öz layihəmi (otaq) əlavə edim | 🕸 Xəritə → **＋ Layihə**: yeni boş qovluq və ya kompüterdəki mövcud qovluq (**Seç…**). Və ya `npm run office` → **Add a project**. Binada üç komanda otağı var: artıq layihələr xəritədə və söhbətlərdə olur, 3D-də yox |
 | Agent əlavə edim | `npm run office` → **Add an agent** (şablon: frontend, backend, iOS, Android, marketinq, lead…) — və ya 🕸 Xəritədə layihəni seçin → ✏️ Redaktə |
 | Agentin qaydasını, qadağasını dəyişim | 🕸 Xəritə → işçiyə klik → ✏️ Redaktə, və ya `npm run office` |
 | Ofisin, Rəhbərin adını dəyişim | 🕸 Xəritə → öz kartınıza (ən yuxarı) klik → ✏️ Redaktə |

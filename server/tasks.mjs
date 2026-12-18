@@ -38,7 +38,7 @@ function agentPrompt(projectId, agent) {
 function identityOf(project, agent) {
   const who = !project.office && project.people?.find((x) => x.agent === agent);
   if (!who?.name) return '';
-  return `Your name is ${who.name}${who.role ? ` (${who.role})` : ''}: you work in the user's office (My Office) on the "${project.name || project.id}" project. When you introduce yourself or are asked your name, say ${who.name}, not the name of the program you run in.`;
+  return `Your name is ${who.name}${who.role ? ` (${who.role})` : ''}: you work in the user's office (My Office) on the "${project.room || project.name || project.id}" project. When you introduce yourself or are asked your name, say ${who.name}, not the name of the program you run in.`;
 }
 
 // Claude hesabı ilə bağlı xətalar (SDK assistant mesajının error sahəsi): istifadəçiyə nə etməli olduğunu deyirik

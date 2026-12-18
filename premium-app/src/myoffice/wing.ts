@@ -17,7 +17,7 @@
 //    door) │                                 │
 //   z=15   └─────────────────────────────────┘
 //        x=2.5                             x=20
-import { office, isLead, type OfficePerson } from './config';
+import { office, isLead, BUILDING_ROOMS, type OfficePerson } from './config';
 
 export const WING_X0 = 20;
 export const WING_END = 20;
@@ -46,7 +46,7 @@ function rects(n: number): Rect[] {
 const slots = (a: number, b: number) => Math.round(Math.abs(b - a) / PIECE);
 
 function build() {
-  const names = office().rooms.slice(0, 3); // the hall holds three rooms
+  const names = office().rooms.slice(0, BUILDING_ROOMS); // the hall holds three rooms
   if (!names.length) names.push('Workspace');
   const rooms: TeamRoom[] = [];
   const desks: TeamDesk[] = [];

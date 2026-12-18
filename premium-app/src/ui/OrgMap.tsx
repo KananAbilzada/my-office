@@ -670,21 +670,48 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
 
 function AddProject({ onDone }: { onDone: (id?: string) => void }) {
   const [room, setRoom] = useState('');
+  // layihənin qovluğu: yeni boş qovluq və ya kompüterdəki mövcud qovluq (kodunuz)
+  const [kind, setKind] = useState<'new' | 'existing'>('new');
+  const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const save = async () => {
     setBusy(true); setErr('');
-    try { const r = await post<{ id: string }>('/api/org/project/add', { room }); onDone(r.id); } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+    try { const r = await post<{ id: string }>('/api/org/project/add', { room, folder: kind === 'new' ? 'new' : folder }); onDone(r.id); } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
   };
+  const pick = async () => {
+    setErr('');
+    try {
+      const r = await post<{ path?: string; cancelled?: boolean; unsupported?: boolean; error?: string }>('/api/org/folder/pick', {});
+      if (r.path) setFolder(r.path);
+      else if (r.unsupported) setErr('Bu sistemdə seçmə pəncərəsi yoxdur: qovluğun tam yolunu yazın.');
+      else if (r.error) setErr(r.error);
+    } catch (e) { setErr(String((e as Error).message ?? e)); }
+  };
+  const radio = (k: 'new' | 'existing', title: string, sub: string) => (
+    <label className={`mt-2 flex cursor-pointer gap-2 rounded-lg border p-2.5 ${kind === k ? 'border-accent/70 bg-accent/10' : 'border-line bg-white/[0.03]'}`}>
+      <input type="radio" className="mt-0.5" checked={kind === k} onChange={() => setKind(k)} />
+      <span><span className="font-semibold">{title}</span><span className="block text-[11.5px] text-muted">{sub}</span></span>
+    </label>
+  );
   return (
     <motion.aside initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} className="w-[440px] shrink-0 border-l border-line bg-[#0b0e16] p-4 text-[12.5px]">
       <div className="text-[16px] font-semibold">＋ Yeni layihə (otaq)</div>
       <span className={label}>Otağın adı</span>
       <input autoFocus className={field} placeholder="Mobile App" value={room} onChange={(e) => setRoom(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-      <p className="mt-3 text-muted">Otaq yaranandan sonra onu xəritədə seçib "✏️ Redaktə" ilə agent əlavə edin. Layihənin qovluğunu kompüterinizdəki koda qoşmaq üçün terminalda: <code>npm run office</code> → "Add a project", və ya <code>npm run connect -- &lt;id&gt; "/qovluq" --room "Ad"</code>.</p>
+      <span className={label}>Layihənin qovluğu</span>
+      {radio('new', '🆕 Yeni boş qovluq', `workspace/ içində yaranır: sıfırdan başlayan layihə üçün`)}
+      {radio('existing', '📁 Kompüterdəki mövcud qovluq', 'Kodunuz artıq varsa: işçilər həmin qovluqda işləyir')}
+      {kind === 'existing' && (
+        <div className="mt-2 flex gap-2">
+          <input className={`${field} !mt-0 flex-1`} placeholder="/Users/siz/Projects/app" value={folder} onChange={(e) => setFolder(e.target.value)} />
+          <button onClick={pick} className={`${btn} shrink-0 bg-white/8 hover:bg-white/14`}>Seç…</button>
+        </div>
+      )}
+      <p className="mt-3 text-muted">Otaq yaranandan sonra onu xəritədə seçib "✏️ Redaktə" ilə işçi əlavə edin.</p>
       {err && <div className="mt-2 text-rose-300">{err}</div>}
       <div className="mt-4 flex gap-2">
-        <button disabled={busy || !room.trim()} onClick={save} className={`${btn} bg-accent text-slate-950 disabled:opacity-50`}>Yarat</button>
+        <button disabled={busy || !room.trim() || (kind === 'existing' && !folder.trim())} onClick={save} className={`${btn} bg-accent text-slate-950 disabled:opacity-50`}>Yarat</button>
         <button onClick={() => onDone()} className={`${btn} bg-white/8 hover:bg-white/14`}>Ləğv et</button>
       </div>
     </motion.aside>

@@ -8,7 +8,7 @@ import type { AgentId, Lang, Project, Task } from '../types';
 import { uid } from '../types';
 import { PROFILES } from '../agents';
 import type { TeamRole } from './team';
-import { keyFor, LEAD, changedConfig } from '../../myoffice/config';
+import { keyFor, LEAD, changedConfig, offBuilding } from '../../myoffice/config';
 
 interface HookEvent {
   hook: string;
@@ -267,6 +267,8 @@ export class PluginAdapter implements AgentDataAdapter {
   }
 
   private handle(ev: HookEvent) {
+    // a project with no room in the building (more projects than rooms): its work is in its panel, not in 3D
+    if (ev.project && offBuilding(ev.project)) return;
     const { emit } = this.ctx;
     const tool = ev.tool ?? '';
     switch (ev.hook) {

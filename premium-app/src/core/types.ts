@@ -1,10 +1,10 @@
-import { office } from '../myoffice/config';
+import { office, inBuilding } from '../myoffice/config';
 // Domain model shared by the store, the adapters and the 3D world.
 // Nothing here knows about React or Three.js.
 
 // My Office: an agent is a person from project.json, keyed "<project>:<agent>" (see myoffice/config.ts).
 export type AgentId = string;
-export const AGENT_IDS: AgentId[] = office().people.map((p) => p.key);
+export const AGENT_IDS: AgentId[] = office().people.filter(inBuilding).map((p) => p.key);
 
 export type AgentStatus = 'idle' | 'thinking' | 'working' | 'completed' | 'error' | 'paused';
 

@@ -13,7 +13,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ROOT, HOST, PORT, PROJECTS, RUNTIME, ensureToken, ensureUserFiles } from './lib.mjs';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
 import { providerOf, OTHER_AIS, otherAi } from './providers/index.mjs';
@@ -76,27 +78,6 @@ function projectOf(cwd) {
   return best;
 }
 
-// İşçinin öz qovluğu ("dir"): Claude birbaşa həmin qovluqda açılıbsa (məs. layihə/Frontend),
-// sessiya o işçiyə aiddir. Qərar sessiyanın ilk hadisəsində verilir ki, əsas sessiya
-// sonradan "cd Frontend" etsə, iş səhvən işçiyə yazılmasın.
-const sessionWorker = new Map(); // session_id → agent | null
-function workerForSession(project, ev) {
-  if (!ev.session_id) return null;
-  if (sessionWorker.has(ev.session_id)) return sessionWorker.get(ev.session_id);
-  let agent = null, depth = -1;
-  if (typeof ev.cwd === 'string') {
-    for (const person of project.people ?? []) {
-      if (typeof person.dir !== 'string' || !person.dir || person.agent === 'main') continue;
-      const dir = path.resolve(project.path, person.dir);
-      const rel = path.relative(dir, path.resolve(ev.cwd));
-      if ((rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) && dir.length > depth) { agent = person.agent; depth = dir.length; }
-    }
-  }
-  sessionWorker.set(ev.session_id, agent);
-  if (sessionWorker.size > 500) sessionWorker.delete(sessionWorker.keys().next().value);
-  return agent;
-}
-
 // ---------- canlı hadisələr ----------
 const clients = new Set();
 // son hadisələr (Fəaliyyət lenti) diskdə saxlanılır ki, səhifə və ya server yenidən açılanda itməsin
@@ -115,7 +96,7 @@ function broadcast(msg) {
 }
 
 const tasks = createTasks({
-  onHook: (ev) => acceptEvent(ev),
+  onHook: (ev) => acceptEvent(ev, true),
   // ofisin özü yaratdığı hadisələr (məs. dayandırılan işçinin sonu) tapşırıq tarixçəsinə də düşür
   broadcast: (msg) => { if (msg.type === 'event' && msg.ev.stopped) history.observe(msg.ev); broadcast(msg); },
   getProject: (id) => (id === OFFICE_ID ? officeProject() : projects.find((p) => p.id === id && !p.error)),
@@ -303,6 +284,17 @@ function saveUploads(projectId, files) {
 }
 // söhbət id-si: yalnız qısa, sadə simvollar (yoxdursa — işçinin son söhbəti)
 const convId = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : undefined);
+// "+ Layihə": layihənin qovluğu. Mac-də qovluq seçmə pəncərəsi açılır (brauzer tam yolu vermir)
+function pickFolder() {
+  if (process.platform !== 'darwin') return Promise.resolve({ unsupported: true });
+  return new Promise((resolve) => execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Layihənin qovluğunu seçin")'], { timeout: 600_000 },
+    (err, out) => resolve(err ? (/-128/.test(String(err.message)) ? { cancelled: true } : { error: 'Qovluq seçilmədi' }) : { path: String(out).trim().replace(/\/+$/, '') || '/' })));
+}
+const folderOf = (f) => path.resolve(String(f).trim().replace(/^~(?=\/|$)/, os.homedir()));
+// qovluğu ofisə qoşur: npm run connect ilə eyni (hook-lar və agentlər qısayolu)
+const connectFolder = (id, folder, room) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'scripts', 'connect.mjs'), id, folder, '--room', room], { cwd: ROOT, timeout: 60_000 },
+  (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).replace(/^✖\s*/, '').trim())) : resolve())));
+
 const json = (res, code, data) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(data));
 
 async function handleApi(req, res, pathname) {
@@ -346,8 +338,22 @@ async function handleApi(req, res, pathname) {
       case '/api/org/agent/remove':
         orgEdit.removeAgent(String(b.project), String(b.agent));
         return json(res, 200, { ok: true });
-      case '/api/org/project/add':
-        return json(res, 200, { ok: true, ...orgEdit.addProject({ id: b.id, room: b.room }) });
+      case '/api/org/folder/pick':
+        return json(res, 200, await pickFolder());
+      // folder: "new" → workspace/<id> (yeni boş qovluq), və ya kompüterdəki mövcud qovluq; yoxdursa otaq qovluqsuz yaranır
+      case '/api/org/project/add': {
+        const existing = typeof b.folder === 'string' && b.folder && b.folder !== 'new' ? folderOf(b.folder) : null;
+        if (existing && !fs.statSync(existing, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `Qovluq tapılmadı: ${existing}` });
+        if (existing && (`${ROOT}${path.sep}`.startsWith(`${existing}${path.sep}`) || existing.startsWith(`${PROJECTS}${path.sep}`) || existing === os.homedir() || existing === path.parse(existing).root)) return json(res, 400, { error: 'Bu qovluq layihə ola bilməz: layihənin öz qovluğunu seçin' });
+        const r = orgEdit.addProject({ id: b.id, room: b.room });
+        const folder = existing ?? (b.folder === 'new' ? path.join(WORKSPACE, r.id) : null);
+        if (folder) {
+          if (!existing) fs.mkdirSync(folder, { recursive: true });
+          await connectFolder(r.id, folder, r.room);
+          projects = loadProjects();
+        }
+        return json(res, 200, { ok: true, ...r, ...(folder ? { folder } : {}) });
+      }
       case '/api/org/routing':
         orgEdit.updateRouting(String(b.project), String(b.room ?? b.project), Array.isArray(b.lines) ? b.lines : []);
         return json(res, 200, { ok: true });
@@ -485,7 +491,7 @@ async function handleApi(req, res, pathname) {
         if (!item || item.source === 'user') return json(res, 404, { error: 'Tapşırıq tapılmadı' });
         if (!prompt) return json(res, 400, { error: 'Mesaj boşdur' });
         const owner = tasks.ownerOf(item.id);
-        if (!owner) return json(res, 409, { error: 'Bu tapşırığı verən söhbət ofisdə tapılmadı (terminalda verilib və ya silinib) — işçiyə yeni söhbətdə yazın.' });
+        if (!owner) return json(res, 409, { error: 'Bu tapşırığı verən söhbət ofisdə tapılmadı (silinib) — işçiyə yeni söhbətdə yazın.' });
         const p = projects.find((x) => x.id === item.project);
         const name = p?.people?.find((x) => x.agent === item.agent)?.name ?? item.agent;
         // Sub-agent ötürənin sessiyasında yaşayır: ona yalnız ötürənin SendMessage-i çatır. Ötürən sadəcə poçtalyondur —
@@ -532,15 +538,17 @@ function serveFile(res, baseDir, rel) {
   });
 }
 
-// sessiya hadisəsi (Claude hook-u və ya başqa provayder): işçiyə bağlanır, tarixçəyə və ofisə gedir
-function acceptEvent(ev) {
+// sessiya hadisəsi (Claude hook-u və ya başqa provayder): işçiyə bağlanır, tarixçəyə və ofisə gedir.
+// Yalnız ofisin öz söhbətləri: layihə qovluğunda terminalda və ya Claude app-da açılmış Claude Code sessiyası
+// ofisə düşmür (ChatGPT və Gemini-nin öz proqramlarındakı söhbətlər də düşmür; hamısı eyni qaydada).
+function acceptEvent(ev, fromOffice = false) {
   const project = ev && typeof ev.hook === 'string' ? projectOf(ev.cwd) : null;
-  if (project) {
+  // ofisin söhbəti: sessiya ofisdə tanınır (Claude), ya da hadisəni ofisin özü işə saldığı AI göndərib
+  const direct = project ? tasks.agentForSession(ev.session_id) ?? (fromOffice ? ev.agent_type ?? 'main' : null) : null;
+  if (project && direct) {
     ev.project = project.id;
     // ofisdən birbaşa agentə verilmiş sessiyanın hadisələri həmin agentə aiddir
-    const direct = tasks.agentForSession(ev.session_id);
-    // terminalda/Claude app-da birbaşa işçinin qovluğunda açılmış sessiya
-    const owner = direct && direct !== 'main' ? direct : (direct ? null : workerForSession(project, ev));
+    const owner = direct !== 'main' ? direct : null;
     // sessiyanın sahibi: işçinin köməkçi sub-agenti (web-fetch, Explore...) layihədə yoxdursa,
     // onun işi Rəhbərə yox, bu işçiyə yazılır
     if (owner) ev.owner = owner;

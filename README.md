@@ -41,7 +41,7 @@ Everything is plain files; you never have to touch code.
 
 | I want to… | Do this |
 |---|---|
-| Add my own project (a room) | `npm run office` → **Add a project**, and drag your project folder into the terminal |
+| Add my own project (a room) | 🕸 Map → **＋ Project**: a new empty folder or a folder already on your computer (**Choose…**). Or `npm run office` → **Add a project**. The building has three team rooms: further projects are on the map and in their chats, not in 3D |
 | Add an agent | `npm run office` → **Add an agent** (pick a template: frontend, backend, iOS, Android, marketing, lead…) — or in the 🕸 Map: select a project → ✏️ Edit |
 | Change an agent's rules or limits | 🕸 Map → click the person → ✏️ Edit, or `npm run office` |
 | Rename the office or the Boss | 🕸 Map → click your own card (top) → ✏️ Edit, or `npm run office` |

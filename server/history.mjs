@@ -1,5 +1,5 @@
 // Hər agentin tapşırıq tarixçəsi: kim verib, nə verilib, necə bitib.
-// Hook hadisələrindən qurulur, ona görə terminaldan, paneldən və Rəhbərin ötürdüyü tapşırıqların hamısını tutur.
+// Ofisin öz söhbətlərinin hook hadisələrindən qurulur: paneldən verdiyiniz və Rəhbərin ötürdüyü tapşırıqlar.
 //
 //   source: "user"  — tapşırığı siz vermisiniz (terminal və ya panel)
 //           "main"  — Rəhbər ötürüb
