@@ -500,18 +500,25 @@ function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
 // AI seçimi: Claude, ChatGPT (OpenAI Codex ilə) və Gemini (Google Antigravity CLI ilə) modelləri — daxil olunubsa (server/providers)
 const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
 type AiModel = { id: string; name: string; group?: string };
+const ADD_AI = '+ai';
 function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: string) => void; inherit?: string }) {
   const [models, setModels] = useState<AiModel[]>([]);
-  useEffect(() => { post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {}); }, []);
+  const [accounts, setAccounts] = useState(false); // “＋ AI qoş…” seçiləndə AI hesabları paneli
+  const loadModels = () => post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {});
+  useEffect(() => { loadModels(); }, []);
   const known = value === 'inherit' || CLAUDE_MODELS.some(([id]) => id === value) || models.some((m) => m.id === value);
   const group = (title: string, list: AiModel[]) => list.length > 0 && <optgroup label={title}>{list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>;
   return (
-    <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
+    <>
+    <select className={field} value={value} onChange={(e) => (e.target.value === ADD_AI ? setAccounts(true) : onChange(e.target.value))}>
       {inherit && <option value="inherit">{inherit}</option>}
       {!known && <option value={value}>{value}</option>}
       <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
       {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
+      <option value={ADD_AI}>＋ AI qoş…</option>
     </select>
+    {accounts && <AccountsPanel onClose={() => { setAccounts(false); loadModels(); }} />}
+    </>
   );
 }
 
@@ -640,6 +647,24 @@ function AiAccounts() {
       <div className="flex items-center gap-2">
         <button onClick={() => { setMsg(''); load(); }} className={`${btn} bg-white/8 hover:bg-white/14`}>Yenilə</button>
         {msg && <span className="text-[11.5px] text-muted">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
+// “＋ AI qoş…”: AI hesabları ayrıca pəncərədə, Redaktəyə girmədən. Bağlananda yeni modellər siyahıya düşür.
+function AccountsPanel({ onClose }: { onClose: () => void }) {
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', esc); return () => removeEventListener('keydown', esc); }, []);
+  return (
+    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60" onClick={onClose}>
+      <div className="w-[440px] max-w-[92vw] rounded-xl border border-line bg-[#14161c] p-4 text-ink shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-1 flex items-center">
+          <span className="text-[15px] font-semibold">AI qoş</span>
+          <button onClick={onClose} className="ml-auto text-muted hover:text-ink" title="Bağla (Esc)">✕</button>
+        </div>
+        <p className="mb-2 text-[12px] text-muted">Hesabınıza bir dəfə daxil olun: o AI-ın modelləri bütün işçilər üçün siyahıya düşür.</p>
+        <AiAccounts />
+        <div className="mt-3 flex justify-end"><button onClick={onClose} className={`${btn} bg-accent/80 hover:bg-accent`}>Hazırdır</button></div>
       </div>
     </div>
   );

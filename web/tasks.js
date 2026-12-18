@@ -481,7 +481,6 @@ export function createTaskUI({ findPerson }) {
 
   // söhbətin modeli: işçinin öz modeli (agent faylı) və ya bu söhbət üçün seçilən (Fable, Opus...) — növbəti mesajdan işlənir
   const MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
-  const CONNECT = '+connect:';
   const modelSel = el('select', 'tp-model');
   modelSel.title = 'Bu söhbətin modeli (birincisi işçinin öz modelidir) — növbəti mesajdan işlənir';
   modelSel.style.flex = '0 1 auto';
@@ -501,8 +500,7 @@ export function createTaskUI({ findPerson }) {
       const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
       const other = (a) => aiModels.filter((x) => x.group === a.name && (x.name !== own || x.id === st.pick)).map((x) => [x.id, x.name]);
       modelSel.replaceChildren(first, group('Claude', list),
-        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))),
-        ...ais.filter((a) => !a.signedIn).map((a) => opt([CONNECT + a.id, a.connect])));
+        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -510,23 +508,6 @@ export function createTaskUI({ findPerson }) {
   modelSel.onchange = async () => {
     if (!open) return;
     const target = { project: open.project, agent: open.agent };
-    if (modelSel.value.startsWith(CONNECT)) {
-      const a = ais.find((x) => x.id === modelSel.value.slice(CONNECT.length));
-      modelSel.blur();
-      modelSel.value = '';
-      if (!a) return;
-      if (!a.installed && !confirm(`${a.name} ${a.engine} ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (${a.size}), sonra brauzerdə ${a.name} hesabınızla daxil olacaqsınız. Qoşulsun?`)) return;
-      flash(a.installed ? `${a.name} girişi brauzerdə açılır…` : `${a.name} yüklənir, bir-iki dəqiqə çəkə bilər…`, 'note');
-      try {
-        const r = await api('/api/ai/connect', { id: a.id });
-        flash(r.opened ? `Brauzerdə ${a.name} hesabınızla daxil olun. Bitəndə modellər bu siyahıda görünəcək.` : `Bu ünvanı brauzerdə açın: ${r.url}`, 'note');
-        // giriş bitənə qədər (ən çox 5 dəqiqə) siyahını yeniləyirik
-        const ready = () => ais.find((x) => x.id === a.id)?.signedIn;
-        for (let i = 0; i < 60 && !ready(); i++) { await new Promise((ok) => setTimeout(ok, 5000)); setAi(await api('/api/ai', {})); }
-        if (ready()) flash(`${a.name} qoşuldu: ${aiModels.filter((x) => x.group === a.name).length} model siyahıdadır`, 'note');
-      } catch (e) { flash(e.message); }
-      return;
-    }
     try {
       const r = await api('/api/conv/model', { ...target, conv: open.conv, model: modelSel.value || null });
       if (r.conv && isOpen(target.project, target.agent) && r.conv !== open.conv) showConv(r.conv);

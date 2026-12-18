@@ -64,7 +64,7 @@ Hər işçi başqa AI ilə işləyə bilər, hamısı eyni vaxtda. Hər AI-ı ş
 - **Bütün ofis:** 🕸 Xəritə → ofis → Redaktə → standart AI. Və ya `office.json`-da `"model"`.
 - **Bir söhbət:** söhbətin yuxarısındakı model siyahısı. Başqa AI-a keçid yeni sessiya açır, əvvəlki söhbət ona mətn kimi verilir.
 
-ChatGPT-ni qoşmaq üçün söhbətin model siyahısında **＋ ChatGPT qoş…** seçin və ya aşağıdakı **AI hesabları**na keçin. OpenAI-ın Codex-i (`@openai/codex`, təxminən 370 MB) `.runtime/codex`-ə yüklənir və brauzerdə ChatGPT giriş səhifəsi açılır.
+ChatGPT-ni qoşmaq üçün 🕸 Xəritədə istənilən AI siyahısının sonunda **＋ AI qoş…** seçin: AI hesabları pəncərəsi açılır (aşağıdakı **AI hesabları** ilə eynidir). OpenAI-ın Codex-i (`@openai/codex`, təxminən 370 MB) `.runtime/codex`-ə yüklənir və brauzerdə ChatGPT giriş səhifəsi açılır.
 
 Gemini-ni də eyni yolla qoşursunuz: **＋ Gemini qoş…**. Google-un Antigravity CLI-ı (`agy`, təxminən 110 MB, Google-un SHA-512-si ilə yoxlanılır) `.runtime/gemini`-yə yüklənir və Google giriş səhifəsi açılır. Google dəyişdirilməmiş `agy`-ni ACP ilə başqa proqramdan işlətməyə icazə verir ([FAQ](https://antigravity.google/docs/faq/)). Girişi `agy` özü saxlayır (Keychain, `~/.gemini`): bu kompüterdə `agy` işlədən başqa proqramlar da eyni hesabı görür.
 
