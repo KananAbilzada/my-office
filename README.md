@@ -1,6 +1,6 @@
 # 🏢 My Office
 
-A 3D office for your AI agents: **Claude** and **ChatGPT**, each on its own official engine and your own account. Each of your projects is a room, each agent is a person at a desk. You give a task to the Boss, the Boss picks the right worker, and that worker gets to work. You watch them work, answer their questions, and stop or rewind them from the office.
+A 3D office for your AI agents: **Claude**, **ChatGPT** and **Gemini**, each on its own official engine and your own account. Each of your projects is a room, each agent is a person at a desk. You give a task to the Boss, the Boss picks the right worker, and that worker gets to work. You watch them work, answer their questions, and stop or rewind them from the office.
 
 - **Boss** — one for the whole office: reads your task and hands it to the right worker.
 - **Workers** — AI agents, each with their own folder, rules, limits and, if you like, their own AI.
@@ -58,27 +58,29 @@ Every agent can run on a different AI, at the same time. Each AI runs on its mak
 |---|---|---|---|
 | Claude | Claude Code (Claude Agent SDK) | your Claude account | your Claude plan |
 | ChatGPT | OpenAI's [Codex App Server](https://developers.openai.com/codex/app-server) | "Sign in with ChatGPT" in the browser | your ChatGPT plan |
+| Gemini | Google's [Antigravity CLI](https://antigravity.google/docs/cli/acp/) (`agy acp`) | "Continue with Google" in the browser | your Google AI plan (Free, Pro, Ultra) |
 
 An agent with no AI of its own uses the office default, which setup sets.
 
-- **One agent:** 🕸 Map → the agent → edit → **AI**. Or `model:` in its file: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, or `inherit` for the office default.
+- **One agent:** 🕸 Map → the agent → edit → **AI**. Or `model:` in its file: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, or `inherit` for the office default.
 - **Whole office:** 🕸 Map → the office → edit → default AI. Or `"model"` in `office.json`.
-- **One chat:** the model list at the top of the chat. Switching between Claude and ChatGPT starts a new session that gets the chat so far as text.
+- **One chat:** the model list at the top of the chat. Switching between AIs starts a new session that gets the chat so far as text.
 
 To connect ChatGPT, choose **＋ ChatGPT qoş…** in a chat's model list, or **AI accounts** below. It downloads OpenAI's Codex (`@openai/codex`, about 370 MB) into `.runtime/codex` and opens the ChatGPT sign-in page in your browser.
 
-Know before you use ChatGPT:
+To connect Gemini, choose **＋ Gemini qoş…** the same way. It downloads Google's Antigravity CLI (`agy`, about 110 MB, checked against Google's SHA-512) into `.runtime/gemini` and opens the Google sign-in page. Google allows running the unmodified `agy` from another app through ACP ([FAQ](https://antigravity.google/docs/faq/)). The sign-in is stored by `agy` itself (Keychain, `~/.gemini`), so other apps on this computer that use `agy` see the same account.
+
+Know before you use ChatGPT or Gemini:
 
 - Going back to an earlier message rewinds the chat, not the files.
-- ChatGPT agents do not start sub-agents and do not read the project's `CLAUDE.md` (Codex reads `AGENTS.md`).
-- In the "default" mode the agent reads freely and asks before it writes a file, runs a command that writes, or uses the network. "Accept edits" and "auto" let it write inside the project folder.
-- OpenAI allows this sign-in for your own use, not for a hosted service you offer to others.
-
-Gemini is not here: Google does not allow a Google AI Pro or Ultra sign-in in other apps.
+- These agents do not start sub-agents and do not read the project's `CLAUDE.md` (Codex reads `AGENTS.md`).
+- ChatGPT, "default" mode: the agent reads freely and asks before it writes a file, runs a command that writes, or uses the network. Gemini, "default" mode: it asks before every command and file change. "Accept edits" and "auto" let them write inside the project folder.
+- A message sent while a Gemini agent is answering waits until the answer ends (ChatGPT reads it at once).
+- OpenAI and Google allow these sign-ins for your own use, not for a hosted service you offer to others or a shared account.
 
 ### AI accounts
 
-🕸 Map → **You** → edit → **AI accounts** shows which account each AI uses in the office, and has a button to sign in or switch. Claude signs in in Terminal, ChatGPT in the browser: you type the password and codes yourself.
+🕸 Map → **You** → edit → **AI accounts** shows which account each AI uses in the office, and has a button to sign in or switch. Claude signs in in Terminal, ChatGPT and Gemini in the browser: you type the password and codes yourself.
 
 The office has its own sign-in, separate from the Claude app and the Chrome extension. Claude in Chrome and the claude.ai connectors belong to the Claude account, so the extension must be signed in to the same account as the office. When the account changes, the office tells you in the chat and tells the agent, so it names the cause instead of saying it has no access. The check reads a local file and costs no tokens.
 

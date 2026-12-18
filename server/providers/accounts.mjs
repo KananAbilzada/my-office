@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
-import { codex } from './codex.mjs';
+import { OTHER_AIS, otherAi } from './index.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -51,17 +51,20 @@ export async function accounts() {
     id: 'claude', name: 'Claude', connected: !!c, account: c?.label ?? null, org: c?.org ?? null,
     note: c?.accountTools ? 'Claude in Chrome və claude.ai konnektorları (Slack, Gmail...) bu hesaba bağlıdır: Chrome extension-da da eyni hesabla daxil olun.' : null,
   }];
-  // ChatGPT: OpenAI-ın Codex-i (quraşdırılıbsa hesabını Codex özü deyir; yerli fayl, token getmir)
-  let g = null, err = null;
-  if (codex.installed()) try { g = await codex.account(); } catch (e) { err = e.message; }
-  const state = codex.loginState();
-  list.push({
-    id: 'chatgpt', name: 'ChatGPT', installed: codex.installed(), connected: !!g,
-    account: g ? (g.email ?? (g.type === 'apiKey' ? 'API açarı' : 'daxil olunub')) : null, org: g?.plan ? `plan: ${g.plan}` : null,
-    note: !codex.installed() ? 'Qoşulmayıb: “ChatGPT-yə daxil ol” basın — ofis OpenAI-ın rəsmi Codex proqramını öz qovluğuna yükləyir (~370 MB), sonra brauzerdə ChatGPT hesabınızla girirsiniz. Xərc planınızın limitindən çıxır.'
-      : err ? `Codex cavab vermədi: ${err}`
-        : g ? null : (state && !state.done ? 'Brauzerdə girişi bitirin, sonra “Yenilə” basın.' : state?.error ? `Giriş alınmadı: ${state.error}` : 'Daxil olunmayıb.'),
-  });
+  // ChatGPT (OpenAI Codex), Gemini (Google Antigravity CLI): quraşdırılıbsa hesabını mühərrik özü deyir, token getmir
+  for (const ai of OTHER_AIS) {
+    const p = ai.provider;
+    let g = null, err = null;
+    if (p.installed()) try { g = await p.account(); } catch (e) { err = e.message; }
+    const state = p.loginState();
+    list.push({
+      id: ai.id, name: ai.name, signIn: ai.signIn, engine: ai.engine, size: ai.size, installed: p.installed(), connected: !!g,
+      account: g ? (g.email ?? (g.type === 'apiKey' ? 'API açarı' : 'daxil olunub')) : null, org: g?.plan ? `plan: ${g.plan}` : null,
+      note: !p.installed() ? `Qoşulmayıb: “${ai.signIn}” basın — ofis ${ai.engine}nı öz qovluğuna yükləyir (${ai.size}), sonra brauzerdə ${ai.name} hesabınızla girirsiniz. Xərc planınızın limitindən çıxır.`
+        : err ? `${ai.name} cavab vermədi: ${err}`
+          : g ? null : (state && !state.done ? 'Brauzerdə girişi bitirin, sonra “Yenilə” basın.' : state?.error ? `Giriş alınmadı: ${state.error}` : 'Daxil olunmayıb.'),
+    });
+  }
   return list;
 }
 
@@ -72,9 +75,9 @@ export function loginCommand(id) {
   throw new Error('naməlum AI');
 }
 
-// Claude: giriş Terminal-da (ofisin işlətdiyi Claude proqramı ilə). ChatGPT: giriş səhifəsi brauzerdə açılır (codex.login)
+// Claude: giriş Terminal-da (ofisin işlətdiyi Claude proqramı ilə). ChatGPT, Gemini: giriş səhifəsi brauzerdə açılır
 export async function openLogin(id) {
-  if (id === 'chatgpt') return codex.login();
+  if (otherAi(id)) return otherAi(id).provider.login();
   const cmd = loginCommand(id);
   forgetAccounts();
   if (process.platform !== 'darwin') return { opened: false, command: cmd };

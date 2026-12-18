@@ -1,6 +1,6 @@
 // Ofis xəritəsi: kim kimdir, kim kimə tabedir, kimin hansı qaydası və access-i var, kim indi işləyir.
 // Məlumat serverdən gəlir (POST /api/org → server/org.mjs) və fayllardan hər dəfə yenidən qurulur.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { AnimatePresence, motion } from 'motion/react';
 import { renderMarkdown } from '@office-web/markdown.js';
@@ -494,9 +494,9 @@ function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   );
 }
 
-// AI seçimi: Claude və ChatGPT (daxil olunubsa, OpenAI Codex ilə) modelləri (server/providers)
+// AI seçimi: Claude, ChatGPT (OpenAI Codex ilə) və Gemini (Google Antigravity CLI ilə) modelləri — daxil olunubsa (server/providers)
 const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
-type AiModel = { id: string; name: string };
+type AiModel = { id: string; name: string; group?: string };
 function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: string) => void; inherit?: string }) {
   const [models, setModels] = useState<AiModel[]>([]);
   useEffect(() => { post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {}); }, []);
@@ -507,7 +507,7 @@ function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: s
       {inherit && <option value="inherit">{inherit}</option>}
       {!known && <option value={value}>{value}</option>}
       <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
-      {group('ChatGPT', models)}
+      {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
     </select>
   );
 }
@@ -575,8 +575,8 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
   );
 }
 
-// AI hesabları: hər AI ofisdə hansı hesabla işləyir (server/providers/accounts.mjs). Giriş Terminal-da olur.
-type AiAccount = { id: string; name: string; connected: boolean; installed?: boolean; account: string | null; org?: string | null; note: string | null };
+// AI hesabları: hər AI ofisdə hansı hesabla işləyir (server/providers/accounts.mjs). Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə.
+type AiAccount = { id: string; name: string; connected: boolean; installed?: boolean; signIn?: string; engine?: string; size?: string; account: string | null; org?: string | null; note: string | null };
 function AiAccounts() {
   const [list, setList] = useState<AiAccount[] | null>(null);
   const [msg, setMsg] = useState('');
@@ -585,12 +585,13 @@ function AiAccounts() {
   const [busy, setBusy] = useState('');
   const login = async (a: AiAccount) => {
     setMsg('');
-    if (a.id === 'chatgpt' && !a.installed && !confirm('ChatGPT OpenAI-ın rəsmi Codex proqramı ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (təxminən 370 MB), sonra brauzerdə ChatGPT hesabınızla daxil olacaqsınız. Davam edilsin?')) return;
+    const browser = a.id !== 'claude';
+    if (browser && !a.installed && !confirm(`${a.name} ${a.engine} ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (${a.size}), sonra brauzerdə ${a.name} hesabınızla daxil olacaqsınız. Davam edilsin?`)) return;
     setBusy(a.id);
-    if (a.id === 'chatgpt' && !a.installed) setMsg('Codex yüklənir, bir-iki dəqiqə çəkə bilər…');
+    if (browser && !a.installed) setMsg(`${a.name} yüklənir, bir-iki dəqiqə çəkə bilər…`);
     try {
       const r = await post<{ opened: boolean; command?: string; url?: string }>('/api/ai/login', { id: a.id });
-      if (a.id === 'chatgpt') setMsg(r.opened ? 'Brauzerdə ChatGPT hesabınızla daxil olun, sonra “Yenilə” basın.' : `Bu ünvanı brauzerdə açın: ${r.url}`);
+      if (browser) setMsg(r.opened ? `Brauzerdə ${a.name} hesabınızla daxil olun, sonra “Yenilə” basın.` : `Bu ünvanı brauzerdə açın: ${r.url}`);
       else setMsg(r.opened ? 'Terminal açıldı: girişi orada bitirin, sonra “Yenilə” basın.' : `Terminalda işlədin: ${r.command}`);
       load();
     } catch (e) { setMsg(String((e as Error).message ?? e)); } finally { setBusy(''); }
@@ -603,7 +604,7 @@ function AiAccounts() {
             <span className={`h-2 w-2 rounded-full ${a.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
             <span className="font-semibold">{a.name}</span>
             <button onClick={() => login(a)} disabled={!!busy} className={`${btn} ml-auto bg-white/8 hover:bg-white/14 disabled:opacity-40`}>
-              {busy === a.id ? 'Gözləyin…' : a.connected ? 'Hesabı dəyiş' : `${a.name}-${a.id === 'claude' ? 'a' : 'yə'} daxil ol`}
+              {busy === a.id ? 'Gözləyin…' : a.connected ? 'Hesabı dəyiş' : a.signIn ?? `${a.name}-a daxil ol`}
             </button>
           </div>
           {a.account && <div className="mt-1 text-[12px]">{a.account}{a.org && a.org !== `${a.account}'s Organization` ? ` · ${a.org}` : ''}</div>}

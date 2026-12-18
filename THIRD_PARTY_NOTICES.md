@@ -41,6 +41,7 @@ No third-party package is stored in this repository. `npm install` downloads the
 
 - `@anthropic-ai/claude-agent-sdk` runs your agents. It is not open source: it is covered by Anthropic's terms (see its `LICENSE.md` after install), and using it with your Claude account follows your Claude plan's terms.
 - `@openai/codex` (Apache-2.0, https://github.com/openai/codex) is downloaded into `.runtime/codex` only if you connect ChatGPT. Using it with your ChatGPT account follows OpenAI's terms for your plan.
+- Google's Antigravity CLI (`agy`, proprietary, https://antigravity.google) is downloaded from Google into `.runtime/gemini` only if you connect Gemini. Using it follows Google's Antigravity terms for your plan.
 - Build-only tools such as `lightningcss` (MPL-2.0) and `caniuse-lite` (CC-BY-4.0, browser data) are used while building the page and are not part of this repository.
 
 ## 3D models

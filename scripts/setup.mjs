@@ -83,23 +83,24 @@ if (fs.existsSync(OFFICE)) {
 // the office's default AI: every agent without its own model uses it
 if (!fs.existsSync(OFFICE)) {
   const found = claude.status === 0;
-  const pick = await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = ChatGPT (your ChatGPT account, through OpenAI's Codex, about 370 MB)`, found ? '1' : '2');
-  if (pick.trim() === '2') {
-    step('Connecting ChatGPT');
-    const { codex } = await import('../server/providers/codex.mjs');
-    const { url } = await codex.login();
-    console.log(`  Sign in with your ChatGPT account in the browser. If it did not open: ${url}`);
+  const pick = (await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = ChatGPT (your ChatGPT account, through OpenAI's Codex, about 370 MB), 3 = Gemini (your Google account, through Google's Antigravity CLI, about 110 MB)`, found ? '1' : '2')).trim();
+  if (pick === '2' || pick === '3') {
+    const name = pick === '2' ? 'ChatGPT' : 'Gemini';
+    step(`Connecting ${name}`);
+    const ai = pick === '2' ? (await import('../server/providers/codex.mjs')).codex : (await import('../server/providers/gemini.mjs')).gemini;
+    const { url } = await ai.login();
+    console.log(`  Sign in with your ${name === 'ChatGPT' ? 'ChatGPT' : 'Google'} account in the browser.${url ? ` If it did not open: ${url}` : ''}`);
     let signedIn = null;
     for (let i = 0; i < 300 && !signedIn; i++) {
       await new Promise((r) => setTimeout(r, 1000));
-      signedIn = await codex.account().catch(() => null);
+      signedIn = await ai.account().catch(() => null);
     }
-    if (!signedIn) { codex.stop(); die('ChatGPT sign-in did not finish. Run this again, or choose Claude.'); }
-    const model = (await codex.models())[0];
-    codex.stop(); // the office starts it again when it needs it
-    if (!model) die('ChatGPT returned no models. Run this again, or choose Claude.');
+    if (!signedIn) { ai.stop(); die(`${name} sign-in did not finish. Run this again, or choose Claude.`); }
+    const model = (await ai.models())[0];
+    ai.stop(); // the office starts it again when it needs it
+    if (!model) die(`${name} returned no models. Run this again, or choose Claude.`);
     office.model = model.id;
-    ok(`Default AI: ${model.name} (ChatGPT${signedIn.email ? `, ${signedIn.email}` : ''})`);
+    ok(`Default AI: ${model.name} (${name}${signedIn.email ? `, ${signedIn.email}` : ''})`);
   } else ok('Default AI: Claude');
 }
 if (!office.port) {

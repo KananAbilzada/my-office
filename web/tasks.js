@@ -137,9 +137,9 @@ export function createTaskUI({ findPerson }) {
   ui.close.before(widen);
   window.addEventListener('resize', () => { if (width() > maxWidth()) setWidth(maxWidth(), false); });
 
-  // ChatGPT (server/providers/codex.mjs): model id-si "chatgpt/<model>"; siyahı yalnız daxil olunanda dolur
-  let aiModels = [], aiInstalled = null, aiSignedIn = false, modelOpts = '';
-  const setAi = (r) => { aiInstalled = r.installed; aiSignedIn = !!r.signedIn; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
+  // ChatGPT (server/providers/codex.mjs, "chatgpt/<model>") və Gemini (gemini.mjs, "gemini/<model>"): siyahı yalnız daxil olunanda dolur
+  let aiModels = [], ais = [], modelOpts = '';
+  const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
   api('/api/ai', {}).then(setAi).catch(() => {});
   // hələ söhbəti olmayan işçinin AI-ı: panel açılanda soruşulur
   const fresh = {};
@@ -481,7 +481,7 @@ export function createTaskUI({ findPerson }) {
 
   // söhbətin modeli: işçinin öz modeli (agent faylı) və ya bu söhbət üçün seçilən (Fable, Opus...) — növbəti mesajdan işlənir
   const MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
-  const CONNECT = '+connect';
+  const CONNECT = '+connect:';
   const modelSel = el('select', 'tp-model');
   modelSel.title = 'Bu söhbətin modeli (birincisi işçinin öz modelidir) — növbəti mesajdan işlənir';
   modelSel.style.flex = '0 1 auto';
@@ -491,7 +491,7 @@ export function createTaskUI({ findPerson }) {
     const own = st.ownModel ? modelName(st.ownModel) : 'Standart';
     const list = MODELS.filter(([id, name]) => name !== own || id === st.pick);
     const boss = open?.project === OFFICE;
-    const sig = `${own}|${list.map(([id]) => id).join()}|${aiSignedIn}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
+    const sig = `${own}|${list.map(([id]) => id).join()}|${ais.map((a) => a.signedIn).join()}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
     if (sig !== modelOpts) {
       modelOpts = sig;
       const first = el('option', null, own);
@@ -499,10 +499,10 @@ export function createTaskUI({ findPerson }) {
       first.title = 'İşçinin öz modeli';
       const opt = ([id, name]) => { const o = el('option', null, name); o.value = id; return o; };
       const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
-      const gpt = aiModels.filter((x) => x.name !== own || x.id === st.pick).map((x) => [x.id, x.name]);
+      const other = (a) => aiModels.filter((x) => x.group === a.name && (x.name !== own || x.id === st.pick)).map((x) => [x.id, x.name]);
       modelSel.replaceChildren(first, group('Claude', list),
-        ...(gpt.length ? [group('ChatGPT', gpt)] : []),
-        ...(!aiSignedIn ? [opt([CONNECT, '＋ ChatGPT qoş…'])] : []));
+        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))),
+        ...ais.filter((a) => !a.signedIn).map((a) => opt([CONNECT + a.id, a.connect])));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -510,17 +510,20 @@ export function createTaskUI({ findPerson }) {
   modelSel.onchange = async () => {
     if (!open) return;
     const target = { project: open.project, agent: open.agent };
-    if (modelSel.value === CONNECT) {
+    if (modelSel.value.startsWith(CONNECT)) {
+      const a = ais.find((x) => x.id === modelSel.value.slice(CONNECT.length));
       modelSel.blur();
       modelSel.value = '';
-      if (!aiInstalled && !confirm('ChatGPT OpenAI-ın rəsmi Codex proqramı ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (təxminən 370 MB), sonra brauzerdə ChatGPT hesabınızla daxil olacaqsınız. Qoşulsun?')) return;
-      flash(aiInstalled ? 'ChatGPT girişi brauzerdə açılır…' : 'Codex yüklənir, bir-iki dəqiqə çəkə bilər…', 'note');
+      if (!a) return;
+      if (!a.installed && !confirm(`${a.name} ${a.engine} ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (${a.size}), sonra brauzerdə ${a.name} hesabınızla daxil olacaqsınız. Qoşulsun?`)) return;
+      flash(a.installed ? `${a.name} girişi brauzerdə açılır…` : `${a.name} yüklənir, bir-iki dəqiqə çəkə bilər…`, 'note');
       try {
-        const r = await api('/api/ai/connect', {});
-        flash(r.opened ? 'Brauzerdə ChatGPT hesabınızla daxil olun. Bitəndə modellər bu siyahıda görünəcək.' : `Bu ünvanı brauzerdə açın: ${r.url}`, 'note');
+        const r = await api('/api/ai/connect', { id: a.id });
+        flash(r.opened ? `Brauzerdə ${a.name} hesabınızla daxil olun. Bitəndə modellər bu siyahıda görünəcək.` : `Bu ünvanı brauzerdə açın: ${r.url}`, 'note');
         // giriş bitənə qədər (ən çox 5 dəqiqə) siyahını yeniləyirik
-        for (let i = 0; i < 60 && !aiSignedIn; i++) { await new Promise((ok) => setTimeout(ok, 5000)); setAi(await api('/api/ai', {})); }
-        if (aiSignedIn) flash(`ChatGPT qoşuldu: ${aiModels.length} model siyahıdadır`, 'note');
+        const ready = () => ais.find((x) => x.id === a.id)?.signedIn;
+        for (let i = 0; i < 60 && !ready(); i++) { await new Promise((ok) => setTimeout(ok, 5000)); setAi(await api('/api/ai', {})); }
+        if (ready()) flash(`${a.name} qoşuldu: ${aiModels.filter((x) => x.group === a.name).length} model siyahıdadır`, 'note');
       } catch (e) { flash(e.message); }
       return;
     }

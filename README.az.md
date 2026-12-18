@@ -1,6 +1,6 @@
 # 🏢 My Office
 
-AI agentləriniz üçün 3D ofis: **Claude** və **ChatGPT**, hər biri öz rəsmi mühərriki və sizin öz hesabınızla. Hər layihəniz bir otaqdır, hər agent masa arxasında oturan bir işçidir. Tapşırığı Rəhbərə verirsiniz, o düzgün işçini seçir, həmin işçi işə başlayır. İşçilərin necə işlədiyini görür, suallarına cavab verir, işi dayandırır və ya geri qaytarırsınız.
+AI agentləriniz üçün 3D ofis: **Claude**, **ChatGPT** və **Gemini**, hər biri öz rəsmi mühərriki və sizin öz hesabınızla. Hər layihəniz bir otaqdır, hər agent masa arxasında oturan bir işçidir. Tapşırığı Rəhbərə verirsiniz, o düzgün işçini seçir, həmin işçi işə başlayır. İşçilərin necə işlədiyini görür, suallarına cavab verir, işi dayandırır və ya geri qaytarırsınız.
 
 - **Rəhbər** — bütün ofis üçün bir nəfər: tapşırığı oxuyub düzgün işçiyə verir.
 - **İşçilər** — AI agentləri; hər birinin öz qovluğu, qaydaları, qadağaları və istəsəniz öz AI-ı var.
@@ -56,27 +56,29 @@ Hər işçi başqa AI ilə işləyə bilər, hamısı eyni vaxtda. Hər AI-ı ş
 |---|---|---|---|
 | Claude | Claude Code (Claude Agent SDK) | Claude hesabınız | Claude planınız |
 | ChatGPT | OpenAI-ın [Codex App Server](https://developers.openai.com/codex/app-server)-i | brauzerdə "Sign in with ChatGPT" | ChatGPT planınız |
+| Gemini | Google-un [Antigravity CLI](https://antigravity.google/docs/cli/acp/)-ı (`agy acp`) | brauzerdə "Continue with Google" | Google AI planınız (Free, Pro, Ultra) |
 
 Öz AI-ı seçilməyən işçi ofisin standart AI-ı ilə işləyir (quraşdırmada seçilir).
 
-- **Bir işçi:** 🕸 Xəritə → işçi → Redaktə → **AI**. Və ya işçinin faylında `model:`: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, ya da ofisin standartı üçün `inherit`.
+- **Bir işçi:** 🕸 Xəritə → işçi → Redaktə → **AI**. Və ya işçinin faylında `model:`: `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
 - **Bütün ofis:** 🕸 Xəritə → ofis → Redaktə → standart AI. Və ya `office.json`-da `"model"`.
-- **Bir söhbət:** söhbətin yuxarısındakı model siyahısı. Claude ilə ChatGPT arasında keçid yeni sessiya açır, əvvəlki söhbət ona mətn kimi verilir.
+- **Bir söhbət:** söhbətin yuxarısındakı model siyahısı. Başqa AI-a keçid yeni sessiya açır, əvvəlki söhbət ona mətn kimi verilir.
 
 ChatGPT-ni qoşmaq üçün söhbətin model siyahısında **＋ ChatGPT qoş…** seçin və ya aşağıdakı **AI hesabları**na keçin. OpenAI-ın Codex-i (`@openai/codex`, təxminən 370 MB) `.runtime/codex`-ə yüklənir və brauzerdə ChatGPT giriş səhifəsi açılır.
 
-ChatGPT-dən əvvəl bilin:
+Gemini-ni də eyni yolla qoşursunuz: **＋ Gemini qoş…**. Google-un Antigravity CLI-ı (`agy`, təxminən 110 MB, Google-un SHA-512-si ilə yoxlanılır) `.runtime/gemini`-yə yüklənir və Google giriş səhifəsi açılır. Google dəyişdirilməmiş `agy`-ni ACP ilə başqa proqramdan işlətməyə icazə verir ([FAQ](https://antigravity.google/docs/faq/)). Girişi `agy` özü saxlayır (Keychain, `~/.gemini`): bu kompüterdə `agy` işlədən başqa proqramlar da eyni hesabı görür.
+
+ChatGPT və Gemini-dən əvvəl bilin:
 
 - Əvvəlki mesaja qayıdanda söhbət geri qayıdır, fayllar yox.
-- ChatGPT işçiləri köməkçi agent açmır və layihənin `CLAUDE.md`-sini oxumur (Codex `AGENTS.md` oxuyur).
-- "Default" rejimdə işçi sərbəst oxuyur, fayl yazmazdan, yazan əmr işlətməzdən və internetə çıxmazdan əvvəl soruşur. "Accept edits" və "auto" layihə qovluğunda yazmağa icazə verir.
-- OpenAI bu girişə öz istifadəniz üçün icazə verir, başqalarına təklif etdiyiniz xidmət üçün yox.
-
-Gemini burada yoxdur: Google, Google AI Pro və ya Ultra girişini başqa proqramlarda işlətməyə icazə vermir.
+- Bu işçilər köməkçi agent açmır və layihənin `CLAUDE.md`-sini oxumur (Codex `AGENTS.md` oxuyur).
+- ChatGPT, "default" rejim: sərbəst oxuyur, fayl yazmazdan, yazan əmr işlətməzdən və internetə çıxmazdan əvvəl soruşur. Gemini, "default" rejim: hər əmrdən və fayl dəyişikliyindən əvvəl soruşur. "Accept edits" və "auto" layihə qovluğunda yazmağa icazə verir.
+- Gemini cavab yazarkən göndərdiyiniz mesaj cavab bitəndən sonra gedir (ChatGPT onu dərhal oxuyur).
+- OpenAI və Google bu girişlərə öz istifadəniz üçün icazə verir, başqalarına təklif etdiyiniz xidmət və ya ortaq hesab üçün yox.
 
 ### AI hesabları
 
-🕸 Xəritə → **Siz** → redaktə → **AI hesabları**: ofisdə hər AI hansı hesabla işləyir, yanında giriş və ya hesabı dəyişmək düyməsi. Claude-a giriş Terminal-da, ChatGPT-yə brauzerdə olur: parolu və kodları özünüz yazırsınız.
+🕸 Xəritə → **Siz** → redaktə → **AI hesabları**: ofisdə hər AI hansı hesabla işləyir, yanında giriş və ya hesabı dəyişmək düyməsi. Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə olur: parolu və kodları özünüz yazırsınız.
 
 Ofisin girişi Claude app-dən və Chrome extension-dan ayrıdır. Claude in Chrome və claude.ai konnektorları Claude hesabına bağlıdır, ona görə extension ofislə eyni hesabla daxil olmalıdır. Hesab dəyişəndə ofis bunu söhbətdə sizə və işçiyə deyir: işçi "giriş yoxdur" əvəzinə səbəbi göstərir. Yoxlama yerli faylı oxuyur, token getmir.
 

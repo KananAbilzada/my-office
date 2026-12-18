@@ -150,7 +150,7 @@ export function buildOrg({ projects, states = [] }) {
         rules: md.sections,
         limits,
         access: [
-          { label: `Fayllar və terminal (${isClaude ? 'Claude Code' : 'Codex (ChatGPT)'} alətləri)`, detail: `İş qovluğu: ${ownDir}${person.dir ? ` (sessiya ${home(p.path)}-də başlayır, qaydalar onu öz qovluğu ilə məhdudlaşdırır)` : ''}`, ok: true },
+          { label: `Fayllar və terminal (${({ claude: 'Claude Code', codex: 'Codex (ChatGPT)', gemini: 'Antigravity CLI (Gemini)' })[providerOf(mdl).id]} alətləri)`, detail: `İş qovluğu: ${ownDir}${person.dir ? ` (sessiya ${home(p.path)}-də başlayır, qaydalar onu öz qovluğu ilə məhdudlaşdırır)` : ''}`, ok: true },
           { label: 'Təhlükəli addımlarda icazə', detail: 'Söhbətin rejimindən asılıdır (default: soruşur; paneldən dəyişilir)', ok: true },
           { label: 'ask_teammate', detail: mates.length ? `Yaza bilər: ${mates.map((x) => x.name).join(', ')}` : 'Komanda yoldaşı yoxdur', ok: mates.length > 0 },
           ...(person.teamLead ? [{ label: 'Komandaya iş paylamaq', detail: 'Alt-agent (Task) kimi və ya ask_teammate ilə — hamıya tapşırıq verə bilər', ok: true }] : []),

@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { ROOT, HOST, PORT, PROJECTS, RUNTIME, ensureToken, ensureUserFiles } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
-import { PROVIDERS, providerOf } from './providers/index.mjs';
+import { providerOf, OTHER_AIS, otherAi } from './providers/index.mjs';
 import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
@@ -372,11 +372,15 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
         return json(res, 200, { ok: true, ...(await tasks.setFast(b.project, checkAgent(b.project, b.agent), convId(b.conv), !!b.on)) });
-      // AI siyahısı: Claude modelləri paneldədir, ChatGPT modellərini Codex verir (quraşdırılıb və daxil olunubsa)
+      // AI siyahısı: Claude modelləri paneldədir, ChatGPT və Gemini modellərini öz mühərrikləri verir (quraşdırılıb və daxil olunubsa)
       case '/api/ai': {
-        const installed = PROVIDERS.codex.installed();
-        const signedIn = installed ? !!(await PROVIDERS.codex.account().catch(() => null)) : false;
-        return json(res, 200, { installed, signedIn, models: signedIn ? await PROVIDERS.codex.models().catch(() => []) : [] });
+        const ais = await Promise.all(OTHER_AIS.map(async (a) => {
+          const installed = a.provider.installed();
+          const signedIn = installed ? !!(await a.provider.account().catch(() => null)) : false;
+          const models = signedIn ? await a.provider.models().catch(() => []) : [];
+          return { id: a.id, name: a.name, engine: a.engine, size: a.size, connect: a.connect, installed, signedIn, models: models.map((m) => ({ ...m, group: a.name })) };
+        }));
+        return json(res, 200, { ais: ais.map(({ models, ...a }) => a), models: ais.flatMap((a) => a.models) });
       }
       // hələ söhbəti olmayan işçi hansı AI ilə başlayacaq
       case '/api/ai/own': {
@@ -384,15 +388,18 @@ async function handleApi(req, res, pathname) {
         const model = agentModel(b.project, checkAgent(b.project, b.agent), office) ?? office ?? null;
         return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
       }
-      // istifadəçi “＋ ChatGPT qoş” basdı: Codex quraşdırılır və ChatGPT girişi brauzerdə açılır
-      case '/api/ai/connect':
-        return json(res, 200, { installed: true, ...(await PROVIDERS.codex.login()) });
+      // istifadəçi “＋ ChatGPT qoş” / “＋ Gemini qoş” basdı: mühərrik quraşdırılır və giriş brauzerdə açılır
+      case '/api/ai/connect': {
+        const a = otherAi(b.id ?? 'chatgpt');
+        if (!a) return json(res, 400, { error: 'naməlum AI' });
+        return json(res, 200, { installed: true, ...(await a.provider.login()) });
+      }
       // AI hesabları paneli: hansı AI hansı hesabla (yerli fayl, token getmir)
       case '/api/ai/accounts':
         return json(res, 200, { accounts: await accounts() });
       // "Daxil ol / Hesabı dəyiş": Terminal-da giriş açılır (macOS); başqa sistemdə əmr qaytarılır
       case '/api/ai/login':
-        if (!['claude', 'chatgpt'].includes(b.id)) return json(res, 400, { error: 'naməlum AI' });
+        if (b.id !== 'claude' && !otherAi(b.id)) return json(res, 400, { error: 'naməlum AI' });
         return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
