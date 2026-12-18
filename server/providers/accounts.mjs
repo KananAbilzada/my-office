@@ -44,12 +44,24 @@ export function claudeAccount() {
 }
 export const forgetAccounts = () => { cache = { t: 0, claude: null }; };
 
+// .claude.json girişin vaxtı bitəndən sonra da hesabı saxlayır: əsl vəziyyəti Claude proqramı özü deyir
+// ("auth status" yerli yoxlamadır, AI çağırılmır). true / false, bilinmirsə null
+function claudeSignedIn() {
+  if (process.env.ANTHROPIC_API_KEY) return Promise.resolve(true);
+  return new Promise((resolve) => execFile(claudeBin(), ['auth', 'status'], { timeout: 10_000 }, (err, out) => {
+    try { const s = JSON.parse(String(out)); resolve(typeof s.loggedIn === 'boolean' ? s.loggedIn : null); } catch { resolve(null); }
+  }));
+}
+
 export async function accounts() {
   forgetAccounts();
   const c = claudeAccount();
+  const signed = await claudeSignedIn();
+  const expired = signed === false;
   const list = [{
-    id: 'claude', name: 'Claude', connected: !!c, account: c?.label ?? null, org: c?.org ?? null,
-    note: c?.accountTools ? 'Claude in Chrome və claude.ai konnektorları (Slack, Gmail...) bu hesaba bağlıdır: Chrome extension-da da eyni hesabla daxil olun.' : null,
+    id: 'claude', name: 'Claude', signIn: 'Claude-a daxil ol', connected: !!c && !expired, expired: expired && !!c, account: c?.label ?? null, org: c?.org ?? null,
+    note: expired ? (c ? 'Girişin vaxtı bitib: işçilər Claude ilə işləyə bilmir. “Claude-a daxil ol” basın (Terminal açılır), girişi orada bitirin, sonra “Yenilə”.' : 'Daxil olunmayıb.')
+      : c?.accountTools ? 'Claude in Chrome və claude.ai konnektorları (Slack, Gmail...) bu hesaba bağlıdır: Chrome extension-da da eyni hesabla daxil olun.' : null,
   }];
   // ChatGPT (OpenAI Codex), Gemini (Google Antigravity CLI): quraşdırılıbsa hesabını mühərrik özü deyir, token getmir
   for (const ai of OTHER_AIS) {

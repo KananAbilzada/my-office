@@ -602,7 +602,7 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
 }
 
 // AI hesabları: hər AI ofisdə hansı hesabla işləyir (server/providers/accounts.mjs). Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə.
-type AiAccount = { id: string; name: string; connected: boolean; installed?: boolean; signIn?: string; engine?: string; size?: string; account: string | null; org?: string | null; note: string | null };
+type AiAccount = { id: string; name: string; connected: boolean; expired?: boolean; installed?: boolean; signIn?: string; engine?: string; size?: string; account: string | null; org?: string | null; note: string | null };
 function AiAccounts() {
   const [list, setList] = useState<AiAccount[] | null>(null);
   const [msg, setMsg] = useState('');
@@ -627,14 +627,14 @@ function AiAccounts() {
       {list?.map((a) => (
         <div key={a.id} className="rounded-lg border border-line bg-white/[0.03] p-2.5">
           <div className="flex items-center gap-2">
-            <span className={`h-2 w-2 rounded-full ${a.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+            <span className={`h-2 w-2 rounded-full ${a.connected ? 'bg-emerald-400' : a.expired ? 'bg-rose-400' : 'bg-slate-500'}`} />
             <span className="font-semibold">{a.name}</span>
             <button onClick={() => login(a)} disabled={!!busy} className={`${btn} ml-auto bg-white/8 hover:bg-white/14 disabled:opacity-40`}>
               {busy === a.id ? 'Gözləyin…' : a.connected ? 'Hesabı dəyiş' : a.signIn ?? `${a.name}-a daxil ol`}
             </button>
           </div>
           {a.account && <div className="mt-1 text-[12px]">{a.account}{a.org && a.org !== `${a.account}'s Organization` ? ` · ${a.org}` : ''}</div>}
-          {a.note && <div className="mt-1 text-[11.5px] text-muted">{a.note}</div>}
+          {a.note && <div className={`mt-1 text-[11.5px] ${a.expired ? 'text-rose-300' : 'text-muted'}`}>{a.note}</div>}
         </div>
       ))}
       <div className="flex items-center gap-2">
