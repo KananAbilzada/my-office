@@ -298,6 +298,16 @@ const connectFolder = (id, folder, room) => new Promise((resolve, reject) => exe
 
 const json = (res, code, data) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(data));
 
+// the launchd service (scripts/service.mjs): restarting from the office works only when this process is that service
+// launchd puts the job's label in XPC_SERVICE_NAME (com.myoffice.<…>, see LABEL in scripts/service.mjs)
+const LABEL = /^com\.myoffice\.[\w.-]+$/.test(process.env.XPC_SERVICE_NAME ?? '') ? process.env.XPC_SERVICE_NAME : null;
+const SERVICE = `gui/${process.getuid?.() ?? 0}/${LABEL}`;
+const isService = () => new Promise((resolve) => {
+  if (process.platform !== 'darwin' || !LABEL) return resolve(false);
+  execFile('launchctl', ['print', SERVICE], (err, out) => resolve(!err && new RegExp(`\\bpid = ${process.pid}\\b`).test(out)));
+});
+const busyChats = () => tasks.snapshot().states.filter((s) => s.running).length;
+
 async function handleApi(req, res, pathname) {
   if (req.method !== 'POST' || !uiRequestOk(req)) return json(res, 403, { error: 'Not allowed' });
   try {
@@ -320,6 +330,16 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: deliverId(String(b.id ?? '')) });
       case '/api/answer':
         return json(res, tasks.answer(b.id, b) ? 200 : 404, { ok: true });
+      // Settings → Restart server: is this server the launchd service, and how many chats are working now
+      case '/api/service':
+        return json(res, 200, { service: await isService(), busy: busyChats() });
+      case '/api/service/restart': {
+        if (!(await isService())) return json(res, 400, { error: 'The server was started by hand (npm start), not as the service: restart it there.' });
+        json(res, 200, { ok: true });
+        // launchd restarts the job (the reply above goes out first); chats are saved by the SIGTERM handler
+        setTimeout(() => execFile('launchctl', ['kickstart', '-k', SERVICE], { detached: true }, () => {}), 300);
+        return;
+      }
       case '/api/stop':
         await tasks.stop(b.project, b.agent, convId(b.conv));
         return json(res, 200, { ok: true });

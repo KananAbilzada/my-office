@@ -11,6 +11,72 @@ const PRESET_LABEL: Record<CameraPreset, string> = { overview: 'Overview', works
 // My Office: one Workspace tab; the project rooms are inside it
 const TAB_ORDER: CameraPreset[] = ['overview', 'workspace', 'meeting', 'manager', 'lounge', 'kitchen'];
 
+const post = async (path: string) => {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-office-ui': '1' }, body: '{}' });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
+  return data;
+};
+
+const RestartIcon = ({ spin }: { spin?: boolean }) => (
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+    className={spin ? 'animate-spin' : ''} aria-hidden="true">
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />
+  </svg>
+);
+
+/** Settings → restart the office server (the launchd service): e.g. after the server code changes. */
+function RestartServer() {
+  const [state, setState] = useState<'idle' | 'confirm' | 'restarting' | 'error'>('idle');
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState('');
+
+  const restart = async () => {
+    setState('restarting');
+    try {
+      await post('/api/service/restart');
+      // the server goes down and comes back (~2-10 s): reload the page once it answers again
+      const t0 = Date.now();
+      await new Promise((r) => setTimeout(r, 1500));
+      for (;;) {
+        const up = await fetch('/config', { cache: 'no-store' }).then((r) => r.ok, () => false);
+        if (up) return void location.reload();
+        if (Date.now() - t0 > 60_000) throw new Error('The server did not come back within a minute');
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    } catch (e) { setError((e as Error).message); setState('error'); }
+  };
+
+  const click = async () => {
+    if (state === 'confirm') return restart();
+    if (state === 'restarting') return;
+    try {
+      const s = await post('/api/service');
+      if (!s.service) throw new Error('The server was started by hand (npm start), not as the service: restart it there.');
+      setBusy(s.busy);
+      if (s.busy) setState('confirm'); else await restart();
+    } catch (e) { setError((e as Error).message); setState('error'); }
+  };
+
+  const label = state === 'restarting' ? 'Restarting…' : state === 'confirm' ? `Restart anyway` : 'Restart server';
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <div className="flex gap-1.5">
+        <button onClick={click} disabled={state === 'restarting'}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-md py-1.5 font-semibold disabled:opacity-60 ${state === 'confirm' ? 'bg-amber-500/25 text-amber-200 hover:bg-amber-500/35' : 'bg-white/6 hover:bg-white/12'}`}
+          title="Restarts the office server (e.g. after the server code changes). The page reloads by itself.">
+          <RestartIcon spin={state === 'restarting'} />{label}
+        </button>
+        {state === 'confirm' && (
+          <button onClick={() => setState('idle')} className="rounded-md bg-white/6 px-2.5 hover:bg-white/12" title="Cancel">✕</button>
+        )}
+      </div>
+      {state === 'confirm' && <div className="mt-1.5 text-[11.5px] text-amber-200/90">⚠ {busy} chat{busy > 1 ? 's are' : ' is'} working now and will be cut off.</div>}
+      {state === 'error' && <div className="mt-1.5 text-[11.5px] text-red-300">✖ {error}</div>}
+    </div>
+  );
+}
+
 /** Data source and simulation speed live in a small settings menu, out of the way. */
 function Settings() {
   const s = useOffice();
@@ -49,6 +115,7 @@ function Settings() {
               <span>Read replies aloud</span>
               <input type="checkbox" checked={s.voiceOn} onChange={(e) => s.setVoice(e.target.checked)} />
             </label>
+            <RestartServer />
           </motion.div>
         )}
       </AnimatePresence>
