@@ -317,7 +317,9 @@ export class PluginAdapter implements AgentDataAdapter {
           emit({ type: 'task.upsert', task: plain });
           this.calm.delete(seat);
           this.patch(seat, { status: 'working', currentTaskId: task.id, place: 'desk' });
-          this.patch(boss, { status: 'working' });
+          // the one sending the work is at work too: back at the desk, and a coffee planned after an earlier job is off
+          this.calm.delete(boss);
+          this.patch(boss, { status: 'working', place: 'desk' });
           if (seat === boss) { this.log(boss, 'task', `Helper (${sub || 'agent'}): ${title}`); return; }
           this.say(boss, `${PROFILES[seat].name}, ${title}`, seat);
           this.log(boss, 'task', `→ ${PROFILES[seat].name}: ${title}`);
@@ -360,7 +362,7 @@ export class PluginAdapter implements AgentDataAdapter {
         const err = short(String(ev.error ?? '').split('\n').find((l) => l.trim()) ?? '', 90);
         this.patch(who, { status: 'error' });
         this.log(who, 'error', `${tool} failed${err ? `: ${err}` : ''}`);
-        this.settle(who, 4000, { status: 'working' });
+        this.settle(who, 4000, { status: 'working', place: 'desk' });
         return;
       }
       case 'SubagentStop': {

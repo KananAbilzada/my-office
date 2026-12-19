@@ -68,6 +68,7 @@ function AgentFigure({ id }: { id: AgentId }) {
   const [errand, setErrand] = useState(() => errandOf(id));
   useEffect(() => onErrands(() => setErrand(errandOf(id))), [id]);
   const giving = useRef(0);
+  const stuck = useRef(0); // seconds standing short of the spot, with no way to it (see useFrame)
   useEffect(() => {
     giving.current = 0;
     if (!errand) return;
@@ -124,7 +125,8 @@ function AgentFigure({ id }: { id: AgentId }) {
         // a corner only needs passing near (a dodge may have moved them off it), but close (CORNER): no cutting past furniture
         if (last) { b.x = next.x; b.z = next.z; }
         path.current.shift();
-        if (!path.current.length) setArrived(true);
+        // arrived only at the spot itself: a path that ended short of it is finished below (never sitting on the floor)
+        if (!path.current.length && Math.hypot(b.x - target.current.spot.x, b.z - target.current.spot.z) < 0.05) setArrived(true);
       } else if (last && dist < 0.8) {
         // the last few steps to the seat: straight in, no dodging
         b.x += (dx / dist) * step;
@@ -133,15 +135,47 @@ function AgentFigure({ id }: { id: AgentId }) {
       } else {
         // My Office: step round anyone in the way, never through a wall
         const n = stepAround(b, next.x, next.z, step);
+        const mx = n.x - b.x, mz = n.z - b.z;
         if (n.blocked) path.current = findPath(b, target.current.spot);
         else {
-          const mx = n.x - b.x, mz = n.z - b.z;
           b.x = n.x; b.z = n.z;
           if (Math.abs(mx) + Math.abs(mz) > 1e-5) b.rot = angleLerp(b.rot, Math.atan2(mx, mz), 1 - Math.exp(-dt * 12));
         }
+        // hemmed in (between a cubicle panel and a desk, or pushed back by someone sitting right there): walking on the
+        // spot for 3 s → the person is put in their place instead of marching there for ever
+        stuck.current = n.blocked || Math.hypot(mx, mz) < step * 0.25 ? stuck.current + dt : 0;
+        if (stuck.current > 3) {
+          const s = target.current.spot;
+          Object.assign(b, { x: s.x, z: s.z, rot: s.rot });
+          path.current = [];
+          stuck.current = 0;
+          setArrived(true);
+        }
       }
       pose.current.mode = 'walk';
+    } else if (Math.hypot(b.x - target.current.spot.x, b.z - target.current.spot.z) > 0.05) {
+      // My Office: the path ended short of the spot (the way was blocked, or the walk began in a pocket of floor
+      // by a cubicle after handing over a paper). Nobody sits or works on the floor: the last metre is walked
+      // straight in; from farther, a new way is looked for, and if there is none the person is put in their place.
+      const spot = target.current.spot;
+      const dx = spot.x - b.x, dz = spot.z - b.z, dist = Math.hypot(dx, dz);
+      if (dist < 1) {
+        const step = 1.5 * Math.min(Math.max(speed, 1), 3) * dt;
+        if (dist <= step) { b.x = spot.x; b.z = spot.z; setArrived(true); }
+        else { b.x += (dx / dist) * step; b.z += (dz / dist) * step; b.rot = angleLerp(b.rot, Math.atan2(dx, dz), 1 - Math.exp(-dt * 12)); }
+        pose.current.mode = 'walk';
+      } else {
+        stuck.current += dt;
+        if (stuck.current > 6) { b.x = spot.x; b.z = spot.z; b.rot = spot.rot; stuck.current = 0; setArrived(true); }
+        else if (stuck.current > 1.5 && Math.floor((stuck.current - dt) / 1.5) !== Math.floor(stuck.current / 1.5)) {
+          const p = findPath(b, spot);
+          const end = p[p.length - 1];
+          if (end && Math.hypot(end.x - spot.x, end.z - spot.z) < 1) { path.current = p; stuck.current = 0; }
+        }
+        pose.current.mode = 'stand';
+      }
     } else {
+      stuck.current = 0;
       if (!st.agents[id].arrived && Math.hypot(b.x - target.current.spot.x, b.z - target.current.spot.z) < 0.05) setArrived(true);
       // at the teammate's desk with the paper: hand it over, then the errand ends and they head back
       if (errand && !target.current.seated && Math.hypot(b.x - target.current.spot.x, b.z - target.current.spot.z) < 0.3) {
@@ -168,7 +202,7 @@ function AgentFigure({ id }: { id: AgentId }) {
 
   return (
     <group ref={group} onClick={click} onPointerOver={() => (document.body.style.cursor = 'pointer')} onPointerOut={() => (document.body.style.cursor = '')}>
-      <SyntyAvatar model={modelOf(id)} pose={pose} wear={errand ? ['Nametag', 'Paper'] : ['Nametag']} shirt={agent.color} />
+      <SyntyAvatar model={modelOf(id)} pose={pose} wear={errand ? ['Nametag', 'Paper'] : ['Nametag']} />
       {/* invisible, larger hit box */}
       <mesh position={[0, 0.9, 0]} visible={false}>
         <boxGeometry args={[0.7, 1.8, 0.7]} />
