@@ -1,5 +1,5 @@
-// Ofis xəritəsi: kim kimdir, kim kimə tabedir, kimin hansı qaydası və access-i var, kim indi işləyir.
-// Məlumat serverdən gəlir (POST /api/org → server/org.mjs) və fayllardan hər dəfə yenidən qurulur.
+// Office map: who is who, who reports to whom, each one's rules and access, who is working now.
+// The data comes from the server (POST /api/org → server/org.mjs) and is rebuilt from the files every time.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { AnimatePresence, motion } from 'motion/react';
@@ -26,24 +26,24 @@ export const useOrgMap = create<{ open: boolean; setOpen: (v: boolean) => void }
   open: typeof location !== 'undefined' && location.hash === '#org',
   setOpen: (open) => {
     set({ open });
-    // #org ilə birbaşa açmaq olur (əlfəcin), bağlananda hash təmizlənir
+    // #org opens it directly (bookmark); closing clears the hash
     if (open && location.hash !== '#org') history.replaceState(null, '', '#org');
     if (!open && location.hash === '#org') history.replaceState(null, '', location.pathname + location.search);
   },
 }));
 
 const EDGE_STYLE: Record<EdgeKind, { color: string; dash?: string; name: string }> = {
-  command: { color: '#f5b544', name: 'Tapşırıq verir' },
-  assign: { color: '#7c9cff', name: 'assign_task (Rəhbər → layihə)' },
-  leads: { color: '#3ecf8e', name: 'Lead iş paylayır' },
-  member: { color: '#5b6478', name: 'Komanda üzvü' },
-  ask: { color: '#b48cff', dash: '3 4', name: 'ask_teammate (soruşa bilər)' },
+  command: { color: '#f5b544', name: 'Gives tasks' },
+  assign: { color: '#7c9cff', name: 'assign_task (Boss → project)' },
+  leads: { color: '#3ecf8e', name: 'Lead hands out work' },
+  member: { color: '#5b6478', name: 'Team member' },
+  ask: { color: '#b48cff', dash: '3 4', name: 'ask_teammate (can ask)' },
 };
 const KIND_LABEL: Record<OrgNode['kind'], string> = {
-  owner: 'Sahib', boss: 'Rəhbər', assistant: 'Menecer', project: 'Layihə', lead: 'Team lead', worker: 'İşçi',
+  owner: 'Owner', boss: 'Boss', assistant: 'Manager', project: 'Project', lead: 'Team lead', worker: 'Worker',
 };
 
-// ---------- yerləşdirmə ----------
+// ---------- layout ----------
 const W = 176, H = 66, GAP_X = 26, ROW = 128, PAD = 40;
 type Pos = { x: number; y: number };
 
@@ -51,7 +51,7 @@ function layout(org: Org) {
   const by = new Map(org.nodes.map((n) => [n.id, n]));
   const projects = org.nodes.filter((n) => n.kind === 'project');
   const pos = new Map<string, Pos>();
-  // hər layihə üçün sütun: lead yuxarıda, qalanları altında
+  // one column per project: the lead on top, the rest below
   const cols = projects.map((p) => {
     const members = org.nodes.filter((n) => n.project === p.id);
     const lead = members.find((n) => n.kind === 'lead');
@@ -84,7 +84,7 @@ function layout(org: Org) {
 
 function edgePath(a: Pos, b: Pos, kind: EdgeKind) {
   if (kind === 'ask') {
-    // eyni sırada: aşağıdan qövs; fərqli sırada: yan tərəfdən
+    // same row: an arc below; different rows: from the side
     const y1 = a.y + H / 2, y2 = b.y + H / 2;
     const dip = Math.max(y1, y2) + 24 + Math.abs(a.x - b.x) * 0.12;
     return `M${a.x},${y1} C${a.x},${dip} ${b.x},${dip} ${b.x},${y2}`;
@@ -98,12 +98,12 @@ function edgePath(a: Pos, b: Pos, kind: EdgeKind) {
 }
 
 const ago = (t?: number | null) => {
-  if (!t) return 'hələ işləməyib';
+  if (!t) return 'never';
   const s = Math.round((Date.now() - t) / 1000);
-  if (s < 60) return 'indicə';
-  if (s < 3600) return `${Math.round(s / 60)} dəq əvvəl`;
-  if (s < 86400) return `${Math.round(s / 3600)} saat əvvəl`;
-  return `${Math.round(s / 86400)} gün əvvəl`;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
 };
 
 async function post<T = { ok: boolean }>(url: string, body: unknown = {}): Promise<T> {
@@ -112,10 +112,10 @@ async function post<T = { ok: boolean }>(url: string, body: unknown = {}): Promi
   if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
   return data as T;
 }
-let fresh = false; // redaktədən sonrakı ilk oxunuş: server layihələri dərhal yenidən oxusun
+let fresh = false; // first read after an edit: the server re-reads the projects at once
 const fetchOrg = () => { const f = fresh; fresh = false; return post<Org>('/api/org', f ? { fresh: 1 } : {}); };
 
-// ---------- komponent ----------
+// ---------- component ----------
 export function OrgMap() {
   const { open, setOpen } = useOrgMap();
   const [org, setOrg] = useState<Org | null>(null);
@@ -132,7 +132,7 @@ export function OrgMap() {
     const load = () => fetchOrg().then((o) => { if (alive) { setOrg(o); setErr(''); } }).catch((e) => alive && setErr(String(e.message ?? e)));
     reloadRef.current = load;
     load();
-    const t = setInterval(load, 4000); // canlı vəziyyət (kim işləyir)
+    const t = setInterval(load, 4000); // live state (who is working)
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') (sel ? setSel(null) : setOpen(false)); };
     window.addEventListener('keydown', onKey);
     return () => { alive = false; clearInterval(t); window.removeEventListener('keydown', onKey); };
@@ -172,27 +172,27 @@ export function OrgMap() {
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           className="pointer-events-auto fixed inset-0 z-[61] flex flex-col bg-[#07090f]/92 backdrop-blur-md">
-          {/* başlıq */}
+          {/* header */}
           <div className="flex items-center gap-3 border-b border-line px-5 py-3">
-            <div className="text-[16px] font-semibold">🕸 Ofis xəritəsi</div>
-            <div className="text-[12px] text-muted">{org?.office} · kim kimə tabedir, qaydalar, access · fayllardan canlı qurulur</div>
+            <div className="text-[16px] font-semibold">🕸 Office map</div>
+            <div className="text-[12px] text-muted">{org?.office} · who reports to whom, rules, access · built live from the files</div>
             <div className="ml-auto flex items-center gap-2 text-[12px]">
               <span className={`rounded-full px-2.5 py-1 ${working.length ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/6 text-muted'}`}>
-                {working.length ? `● İşləyir: ${working.map((n) => n.name).join(', ')}` : 'Hamı boşdur'}
+                {working.length ? `● Working: ${working.map((n) => n.name).join(', ')}` : 'Everyone is idle'}
               </span>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/6 px-2.5 py-1 hover:bg-white/10">
-                <input type="checkbox" checked={showAsk} onChange={(e) => setShowAsk(e.target.checked)} /> ask_teammate xətləri
+                <input type="checkbox" checked={showAsk} onChange={(e) => setShowAsk(e.target.checked)} /> ask_teammate lines
               </label>
-              <button onClick={() => setAdding(true)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Yeni layihə (otaq) yarat">＋ Layihə</button>
-              <button onClick={() => setOpen(false)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Esc">✕ Bağla</button>
+              <button onClick={() => setAdding(true)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Create a new project (room)">＋ Project</button>
+              <button onClick={() => setOpen(false)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Esc">✕ Close</button>
             </div>
           </div>
 
           <div className="flex min-h-0 flex-1">
-            {/* qraf */}
+            {/* graph */}
             <div className="relative min-w-0 flex-1 overflow-auto" onClick={() => setSel(null)}>
-              {err && <div className="m-6 text-[13px] text-rose-300">Xəritə yüklənmədi: {err}</div>}
-              {!org && !err && <div className="m-6 text-[13px] text-muted">Yüklənir…</div>}
+              {err && <div className="m-6 text-[13px] text-rose-300">Map failed to load: {err}</div>}
+              {!org && !err && <div className="m-6 text-[13px] text-muted">Loading…</div>}
               {org && L && (
                 <svg viewBox={`0 0 ${L.width} ${L.height}`} className="mx-auto block h-auto w-full min-w-[760px] max-w-[1500px]" style={{ maxHeight: 'calc(100vh - 140px)' }}>
                   <defs>
@@ -260,11 +260,11 @@ export function OrgMap() {
                     <svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} /></svg>{s.name}
                   </span>
                 ))}
-                <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> indi işləyir</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> working now</span>
               </div>
             </div>
 
-            {/* detal paneli */}
+            {/* detail panel */}
             <AnimatePresence>
               {adding && !node && <AddProject onDone={(id) => { setAdding(false); fresh = true; reloadRef.current(); if (id) setTimeout(() => setSel(`p:${id}`), 300); }} />}
               {node && org && <Detail key={node.id} node={node} org={org} reload={() => reloadRef.current()} onPick={setSel} onClose={() => setSel(null)} onChat={() => {
@@ -304,9 +304,9 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
         <div className="min-w-0 flex-1">
           <div className="text-[16px] font-semibold">{node.name}</div>
           <div className="text-[12px] text-muted">{KIND_LABEL[node.kind]} · {node.role}</div>
-          {parent && <div className="mt-0.5 text-[11.5px] text-muted">Tabedir: <button className="text-accent hover:underline" onClick={() => onPick(parent.from)}>{name(parent.from)}</button></div>}
+          {parent && <div className="mt-0.5 text-[11.5px] text-muted">Reports to: <button className="text-accent hover:underline" onClick={() => onPick(parent.from)}>{name(parent.from)}</button></div>}
         </div>
-        {editable && !editing && <button onClick={() => setEditing(true)} className="rounded-md bg-white/8 px-2 py-0.5 text-[12px] font-semibold hover:bg-white/14" title="Qaydaları, qadağaları, adları dəyiş">✏️ Redaktə</button>}
+        {editable && !editing && <button onClick={() => setEditing(true)} className="rounded-md bg-white/8 px-2 py-0.5 text-[12px] font-semibold hover:bg-white/14" title="Change rules, limits, names">✏️ Edit</button>}
         <button onClick={onClose} className="rounded-md px-2 text-muted hover:bg-white/8 hover:text-ink">✕</button>
       </div>
 
@@ -325,7 +325,7 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
 
         <div className="mb-3 flex flex-wrap gap-1.5 text-[11px]">
           {node.model && !(canChat && node.edit?.model !== undefined) && <span className="rounded-md bg-white/6 px-2 py-0.5">Model: {live?.model ?? node.model}{node.effort ? ` · ${node.effort}` : ''}</span>}
-          {live?.model && canChat && node.edit?.model !== undefined && live.model !== node.model && <span className="rounded-md bg-white/6 px-2 py-0.5" title="Son söhbətdə işlənən model">Son söhbət: {live.model}</span>}
+          {live?.model && canChat && node.edit?.model !== undefined && live.model !== node.model && <span className="rounded-md bg-white/6 px-2 py-0.5" title="Model used in the last chat">Last chat: {live.model}</span>}
           {node.dir && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.dir}</span>}
           {node.path && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono">{node.path}</span>}
           {node.rulesFile && <span className="rounded-md bg-white/6 px-2 py-0.5 font-mono text-muted">{node.rulesFile}</span>}
@@ -333,26 +333,26 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
 
         {live && canChat && (
           <div className={`mb-3 rounded-lg px-3 py-2 ${live.working ? 'bg-emerald-500/10 text-emerald-200' : 'bg-white/4 text-muted'}`}>
-            {live.working ? <>● İşləyir{live.current ? `: ${live.current}` : ''}{live.helpers ? ` · ${live.helpers} köməkçi` : ''}</> : <>Boşdur · son aktivlik {ago(live.lastActive)}</>}
-            <span className="text-muted"> · {live.convs ?? 0} söhbət</span>
+            {live.working ? <>● Working{live.current ? `: ${live.current}` : ''}{live.helpers ? ` · ${live.helpers} ${live.helpers === 1 ? 'helper' : 'helpers'}` : ''}</> : <>Idle · last active {ago(live.lastActive)}</>}
+            <span className="text-muted"> · {live.convs ?? 0} {live.convs === 1 ? 'chat' : 'chats'}</span>
           </div>
         )}
 
-        {/* əlaqələr */}
+        {/* links */}
         {(ins.length > 0 || outs.length > 0 || asks.length > 0 || members.length > 0) && (
           <div className="mb-3 rounded-lg border border-line p-3">
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Əlaqələr</div>
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Links</div>
             {ins.map((e, i) => <Rel key={`i${i}`} color={EDGE_STYLE[e.kind].color} text={`${name(e.from)} → ${EDGE_STYLE[e.kind].name.toLowerCase()}`} onClick={() => onPick(e.from)} />)}
             {outs.map((e, i) => <Rel key={`o${i}`} color={EDGE_STYLE[e.kind].color} text={`${EDGE_STYLE[e.kind].name} → ${name(e.to)}`} onClick={() => onPick(e.to)} />)}
-            {members.length > 0 && <div className="mt-1">Komanda: {members.map((m, i) => <span key={m.id}>{i ? ', ' : ''}<button className="text-accent hover:underline" onClick={() => onPick(m.id)}>{m.name}{m.kind === 'lead' ? ' ★' : ''}</button></span>)}</div>}
-            {asks.length > 0 && <div className="mt-1 text-muted">ask_teammate ilə soruşa bilər: {asks.map((e) => name(e.to)).join(', ')}</div>}
+            {members.length > 0 && <div className="mt-1">Team: {members.map((m, i) => <span key={m.id}>{i ? ', ' : ''}<button className="text-accent hover:underline" onClick={() => onPick(m.id)}>{m.name}{m.kind === 'lead' ? ' ★' : ''}</button></span>)}</div>}
+            {asks.length > 0 && <div className="mt-1 text-muted">Can ask via ask_teammate: {asks.map((e) => name(e.to)).join(', ')}</div>}
           </div>
         )}
 
-        {/* qadağalar */}
+        {/* limits */}
         {node.limits.length > 0 && (
           <div className="mb-3 rounded-lg border border-rose-500/25 bg-rose-500/5 p-3">
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-300">Qadağalar / sərhədlər</div>
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-300">Limits</div>
             <ul className="list-disc space-y-1 pl-4">{node.limits.map((l, i) => <li key={i} dangerouslySetInnerHTML={{ __html: inlineMd(l) }} />)}</ul>
           </div>
         )}
@@ -361,7 +361,7 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
           <div className="mb-2 flex gap-1 rounded-lg bg-white/4 p-1">
             {(['access', 'rules'] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={`flex-1 rounded-md py-1 text-[12px] font-semibold ${tab === t ? 'bg-white/12' : 'text-muted hover:bg-white/6'}`}>
-                {t === 'access' ? `Access (${node.access.length})` : `Qaydalar (${node.rules.length})`}
+                {t === 'access' ? `Access (${node.access.length})` : `Rules (${node.rules.length})`}
               </button>
             ))}
           </div>
@@ -378,7 +378,7 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
         )}
         {tab === 'rules' && (
           <div className="space-y-1.5">
-            {node.rules.length === 0 && <div className="text-muted">Yazılı qayda yoxdur.</div>}
+            {node.rules.length === 0 && <div className="text-muted">No written rules.</div>}
             {node.rules.map((s, i) => (
               <details key={i} open={node.rules.length <= 3} className="rounded-md bg-white/3 px-2.5 py-1.5">
                 <summary className="cursor-pointer font-semibold">{s.title}</summary>
@@ -392,7 +392,7 @@ function Detail({ node, org, reload, onPick, onClose, onChat }: { node: OrgNode;
 
       {canChat && !editing && (
         <div className="border-t border-line p-3">
-          <button onClick={onChat} className="w-full rounded-lg bg-accent py-2 text-[13px] font-semibold text-slate-950 hover:brightness-110">💬 {node.name} ilə söhbəti aç</button>
+          <button onClick={onChat} className="w-full rounded-lg bg-accent py-2 text-[13px] font-semibold text-slate-950 hover:brightness-110">💬 Chat with {node.name}</button>
         </div>
       )}
     </motion.aside>
@@ -407,26 +407,26 @@ function Rel({ color, text, onClick }: { color: string; text: string; onClick: (
   );
 }
 
-// qadağa sətirlərində `kod` və **qalın** üçün kiçik, təhlükəsiz çevirmə
+// a small, safe conversion for `code` and **bold** in limit lines
 const inlineMd = (s: string) => renderMarkdown(s).replace(/^<p>|<\/p>$/g, '');
 
-/** TopBar düyməsi */
+/** TopBar button */
 export function OrgMapButton() {
   const setOpen = useOrgMap((s) => s.setOpen);
-  // söhbətin model siyahısındakı “＋ AI qoş…” (web/tasks.js) da eyni AI hesabları pəncərəsini açır
+  // “＋ Add AI…” in the chat's model list (web/tasks.js) opens the same AI accounts window too
   const [accounts, setAccounts] = useState(false);
   useEffect(() => { const on = () => setAccounts(true); addEventListener('office:add-ai', on); return () => removeEventListener('office:add-ai', on); }, []);
   return (
     <>
     {accounts && <AccountsPanel onClose={() => { setAccounts(false); dispatchEvent(new Event('office:ai-changed')); }} />}
-    <button onClick={() => setOpen(true)} className="panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold hover:bg-white/8" title="Ofis xəritəsi: kim kimə tabedir, qaydalar, access">
-      🕸 Xəritə
+    <button onClick={() => setOpen(true)} className="panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold hover:bg-white/8" title="Office map: who reports to whom, rules, access">
+      🕸 Map
     </button>
     </>
   );
 }
 
-// ---------- redaktə (fayllara yazılır: server/orgedit.mjs) ----------
+// ---------- editing (written to files: server/orgedit.mjs) ----------
 const field = 'w-full rounded-md border border-line bg-black/30 px-2 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent/60';
 const label = 'mb-1 mt-3 block text-[11px] font-semibold uppercase tracking-wider text-muted';
 const btn = 'rounded-md px-3 py-1.5 text-[12.5px] font-semibold';
@@ -446,22 +446,22 @@ function Buttons({ busy, err, onSave, onCancel, extra }: { busy: boolean; err: s
     <div className="sticky bottom-0 -mx-4 mt-4 border-t border-line bg-[#0b0e16] px-4 pt-3">
       {err && <div className="mb-2 text-rose-300">{err}</div>}
       <div className="flex items-center gap-2">
-        <button disabled={busy} onClick={onSave} className={`${btn} bg-accent text-slate-950 hover:brightness-110 disabled:opacity-50`}>{busy ? 'Yazılır…' : '💾 Yadda saxla'}</button>
-        <button disabled={busy} onClick={onCancel} className={`${btn} bg-white/8 hover:bg-white/14`}>Ləğv et</button>
+        <button disabled={busy} onClick={onSave} className={`${btn} bg-accent text-slate-950 hover:brightness-110 disabled:opacity-50`}>{busy ? 'Saving…' : '💾 Save'}</button>
+        <button disabled={busy} onClick={onCancel} className={`${btn} bg-white/8 hover:bg-white/14`}>Cancel</button>
         <div className="ml-auto">{extra}</div>
       </div>
     </div>
   );
 }
 
-/** Siyahı redaktoru: hər sətir ayrıca (qadağalar, yönləndirmə qaydaları) */
+/** List editor: one item per line (limits, routing rules) */
 function Lines({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder: string }) {
   return (
     <div className="space-y-1.5">
       {value.map((l, i) => (
         <div key={i} className="flex gap-1.5">
           <textarea className={`${field} resize-none`} rows={Math.max(1, Math.ceil(l.length / 46))} value={l} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value.replace(/\n/g, ' ') : x)))} />
-          <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Sil">✕</button>
+          <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Delete">✕</button>
         </div>
       ))}
       <button onClick={() => onChange([...value, ''])} className="text-[12px] text-accent hover:underline">＋ {placeholder}</button>
@@ -470,46 +470,46 @@ function Lines({ value, onChange, placeholder }: { value: string[]; onChange: (v
 }
 
 type SectionText = { title: string | null; body: string };
-/** Qayda bölmələri: başlıq + mətn (agentin, Rəhbərin və s. .md faylı) */
+/** Rule sections: heading + text (the .md file of an agent, the Boss, etc.) */
 function Sections({ value, onChange }: { value: SectionText[]; onChange: (v: SectionText[]) => void }) {
   return (
     <div className="space-y-2">
       {value.map((s, i) => (
         <div key={i} className="rounded-md border border-line p-2">
           <div className="mb-1.5 flex gap-1.5">
-            <input className={field} placeholder={s.title === null ? 'Giriş (başlıqsız)' : 'Bölmənin başlığı'} value={s.title ?? ''} disabled={s.title === null}
+            <input className={field} placeholder={s.title === null ? 'Intro (no heading)' : 'Section heading'} value={s.title ?? ''} disabled={s.title === null}
               onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
-            <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Bölməni sil">✕</button>
+            <button onClick={() => onChange(value.filter((_, j) => j !== i))} className="rounded-md px-2 text-muted hover:bg-rose-500/15 hover:text-rose-300" title="Delete section">✕</button>
           </div>
           <textarea className={`${field} h-28 font-mono text-[11.5px]`} value={s.body} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
         </div>
       ))}
-      <button onClick={() => onChange([...value, { title: 'Yeni bölmə', body: '' }])} className="text-[12px] text-accent hover:underline">＋ Bölmə əlavə et</button>
+      <button onClick={() => onChange([...value, { title: 'New section', body: '' }])} className="text-[12px] text-accent hover:underline">＋ Add section</button>
     </div>
   );
 }
 
-/** Ofisin öz qaydaları: Rəhbərin (office/rehber.md) və s. */
+/** The office's own rules: the Boss's (office/rehber.md), etc. */
 function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
   const [sections, setSections] = useState<SectionText[]>(node.edit?.sections ?? []);
   const { busy, err, run } = useSave(onDone);
   return (
     <div>
-      <span className={label}>Qaydalar</span>
+      <span className={label}>Rules</span>
       <Sections value={sections} onChange={setSections} />
-      <p className="mt-3 text-[11.5px] text-muted">Dəyişiklik {node.rulesFile} faylına yazılır və növbəti mesajdan tətbiq olunur.</p>
+      <p className="mt-3 text-[11.5px] text-muted">Changes are written to {node.rulesFile} and apply from the next message.</p>
       <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/rules', { which: node.edit!.rulesOf, sections }))} onCancel={() => onDone()} />
     </div>
   );
 }
 
-// AI seçimi: Claude, ChatGPT (OpenAI Codex ilə) və Gemini (Google Antigravity CLI ilə) modelləri — daxil olunubsa (server/providers)
+// AI choice: Claude, ChatGPT (via OpenAI Codex) and Gemini (via Google Antigravity CLI) models, once signed in (server/providers)
 const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
 type AiModel = { id: string; name: string; group?: string };
 const ADD_AI = '+ai';
 function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: string) => void; inherit?: string }) {
   const [models, setModels] = useState<AiModel[]>([]);
-  const [accounts, setAccounts] = useState(false); // “＋ AI qoş…” seçiləndə AI hesabları paneli
+  const [accounts, setAccounts] = useState(false); // the AI accounts panel, when “＋ Add AI…” is picked
   const loadModels = () => post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {});
   useEffect(() => { loadModels(); }, []);
   const known = value === 'inherit' || CLAUDE_MODELS.some(([id]) => id === value) || models.some((m) => m.id === value);
@@ -521,16 +521,16 @@ function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: s
       {!known && <option value={value}>{value}</option>}
       <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
       {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
-      <option value={ADD_AI}>＋ AI qoş…</option>
+      <option value={ADD_AI}>＋ Add AI…</option>
     </select>
     {accounts && <AccountsPanel onClose={() => { setAccounts(false); loadModels(); dispatchEvent(new Event('office:ai-changed')); }} />}
     </>
   );
 }
 
-// Xəritədə agentə klikləyəndə: onun standart AI-ı birbaşa seçilir (Redaktə açmadan). Yeni söhbətlər və
-// öz modeli seçilməmiş söhbətlər növbəti mesajdan bu AI ilə işləyir.
-// İşçi: agents/<agent>.md → model:. Ofisin öz agentləri (Rəhbər...): office.json → agentModels.
+// Clicking an agent on the Map: its default AI is picked right there (without opening Edit). New chats and
+// chats with no model of their own use this AI from the next message.
+// Worker: agents/<agent>.md → model:. The office's own agents (Boss...): office.json → agentModels.
 function ModelPick({ node, onSaved }: { node: OrgNode; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -544,9 +544,9 @@ function ModelPick({ node, onSaved }: { node: OrgNode; onSaved: () => void }) {
   };
   return (
     <div className="mb-3">
-      <span className={`${label} !mt-0`}>AI — {node.name} standart olaraq hansı modellə işləsin</span>
-      <AiSelect value={node.edit?.model ?? 'inherit'} onChange={save} inherit="Ofisin standartı" />
-      {(busy || err) && <div className={`mt-1 text-[11.5px] ${err ? 'text-red-300' : 'text-muted'}`}>{err || 'Yadda saxlanılır…'}</div>}
+      <span className={`${label} !mt-0`}>AI — the model {node.name} uses by default</span>
+      <AiSelect value={node.edit?.model ?? 'inherit'} onChange={save} inherit="Office default" />
+      {(busy || err) && <div className={`mt-1 text-[11.5px] ${err ? 'text-red-300' : 'text-muted'}`}>{err || 'Saving…'}</div>}
     </div>
   );
 }
@@ -561,23 +561,23 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   const { busy, err, run } = useSave(onDone);
   const project = node.project!.slice(2);
   const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, limits: limits.filter((l) => l.trim()), sections } }));
-  const remove = () => { if (confirm(`${node.name} ofisdən çıxarılsın? Qayda faylı agents/.removed qovluğunda saxlanılır.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
+  const remove = () => { if (confirm(`Remove ${node.name} from the office? The rules file is kept in agents/.removed.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
   return (
     <div>
       <div className="grid grid-cols-2 gap-2">
-        <div><span className={label}>Ad</span><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></div>
-        <div><span className={label}>Vəzifə</span><input className={field} value={role} onChange={(e) => setRole(e.target.value)} /></div>
+        <div><span className={label}>Name</span><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <div><span className={label}>Role</span><input className={field} value={role} onChange={(e) => setRole(e.target.value)} /></div>
       </div>
-      <span className={label}>AI — bu işçi hansı modellə işləyir</span>
-      <AiSelect value={model} onChange={setModel} inherit="Ofisin standartı" />
-      <span className={label}>Təsvir — Rəhbər bu agentə nə vaxt iş verir</span>
+      <span className={label}>AI — the model this worker uses</span>
+      <AiSelect value={model} onChange={setModel} inherit="Office default" />
+      <span className={label}>Description — when the Boss gives this agent work</span>
       <textarea className={`${field} h-20`} value={description} onChange={(e) => setDescription(e.target.value)} />
-      <span className={`${label} !text-rose-300`}>Qadağalar — heç vaxt etməməli olduğu şeylər</span>
-      <Lines value={limits} onChange={setLimits} placeholder="Qadağa əlavə et" />
-      <span className={label}>Qaydalar</span>
+      <span className={`${label} !text-rose-300`}>Limits — things it must never do</span>
+      <Lines value={limits} onChange={setLimits} placeholder="Add a limit" />
+      <span className={label}>Rules</span>
       <Sections value={sections} onChange={setSections} />
-      <p className="mt-3 text-[11.5px] text-muted">Dəyişiklik agentin faylına yazılır ({node.rulesFile}) və növbəti yeni söhbətdə tətbiq olunur.</p>
-      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} extra={<button onClick={remove} className={`${btn} text-rose-300 hover:bg-rose-500/15`}>🗑 Sil</button>} />
+      <p className="mt-3 text-[11.5px] text-muted">Changes are written to the agent's file ({node.rulesFile}) and apply from the next new chat.</p>
+      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} extra={<button onClick={remove} className={`${btn} text-rose-300 hover:bg-rose-500/15`}>🗑 Delete</button>} />
     </div>
   );
 }
@@ -594,19 +594,19 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
   const set = (k: keyof typeof a) => (e: { target: { value: string } }) => setA({ ...a, [k]: e.target.value });
   return (
     <div>
-      <span className={label}>Rəhbər bu layihəyə işi necə yönləndirir</span>
-      <p className="mb-2 text-[11.5px] text-muted">Məs.: "yalnız iOS → `ios`". Agentin id-si dırnaqda.</p>
-      <Lines value={routing} onChange={setRouting} placeholder="Qayda əlavə et" />
+      <span className={label}>How the Boss routes work to this project</span>
+      <p className="mb-2 text-[11.5px] text-muted">E.g. "iOS only → `ios`". The agent's id in backticks.</p>
+      <Lines value={routing} onChange={setRouting} placeholder="Add a rule" />
       <div className="mt-5 rounded-lg border border-accent/30 bg-accent/5 p-3">
-        <div className="font-semibold">＋ Yeni agent</div>
+        <div className="font-semibold">＋ New agent</div>
         <div className="grid grid-cols-2 gap-2">
-          <div><span className={label}>Ad</span><input className={field} placeholder="Ada" value={a.name} onChange={set('name')} /></div>
-          <div><span className={label}>Vəzifə</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
-          <div><span className={label}>Şablon</span>
+          <div><span className={label}>Name</span><input className={field} placeholder="Ada" value={a.name} onChange={set('name')} /></div>
+          <div><span className={label}>Role</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
+          <div><span className={label}>Template</span>
             <select className={field} value={a.template} onChange={set('template')}>{org.templates.map((t) => <option key={t} value={t}>{t === 'lead' ? 'lead ★' : t}</option>)}</select></div>
-          <div><span className={label}>İş qovluğu</span><input className={field} placeholder="(bütün layihə)" value={a.dir} onChange={set('dir')} /></div>
+          <div><span className={label}>Work folder</span><input className={field} placeholder="(whole project)" value={a.dir} onChange={set('dir')} /></div>
         </div>
-        <span className={label}>Təsvir — nə vaxt ona iş verilsin</span>
+        <span className={label}>Description — when to give it work</span>
         <textarea className={`${field} h-16`} value={a.description} onChange={set('description')} />
       </div>
       <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} />
@@ -614,7 +614,7 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
   );
 }
 
-// AI hesabları: hər AI ofisdə hansı hesabla işləyir (server/providers/accounts.mjs). Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə.
+// AI accounts: which account each AI uses in the office (server/providers/accounts.mjs). Claude signs in in Terminal, ChatGPT and Gemini in the browser.
 type AiAccount = { id: string; name: string; connected: boolean; expired?: boolean; installed?: boolean; signIn?: string; engine?: string; size?: string; account: string | null; org?: string | null; note: string | null };
 function AiAccounts() {
   const [list, setList] = useState<AiAccount[] | null>(null);
@@ -625,13 +625,13 @@ function AiAccounts() {
   const login = async (a: AiAccount) => {
     setMsg('');
     const browser = a.id !== 'claude';
-    if (browser && !a.installed && !confirm(`${a.name} ${a.engine} ilə işləyir. Ofis onu öz qovluğuna yükləyəcək (${a.size}), sonra brauzerdə ${a.name} hesabınızla daxil olacaqsınız. Davam edilsin?`)) return;
+    if (browser && !a.installed && !confirm(`${a.name} runs on ${a.engine}. The office will download it into its own folder (${a.size}), then you sign in with your ${a.name} account in the browser. Continue?`)) return;
     setBusy(a.id);
-    if (browser && !a.installed) setMsg(`${a.name} yüklənir, bir-iki dəqiqə çəkə bilər…`);
+    if (browser && !a.installed) setMsg(`Downloading ${a.name}, this can take a minute or two…`);
     try {
       const r = await post<{ opened: boolean; command?: string; url?: string }>('/api/ai/login', { id: a.id });
-      if (browser) setMsg(r.opened ? `Brauzerdə ${a.name} hesabınızla daxil olun, sonra “Yenilə” basın.` : `Bu ünvanı brauzerdə açın: ${r.url}`);
-      else setMsg(r.opened ? 'Terminal açıldı: girişi orada bitirin, sonra “Yenilə” basın.' : `Terminalda işlədin: ${r.command}`);
+      if (browser) setMsg(r.opened ? `Sign in with your ${a.name} account in the browser, then press “Refresh”.` : `Open this address in a browser: ${r.url}`);
+      else setMsg(r.opened ? 'Terminal opened: finish signing in there, then press “Refresh”.' : `Run this in Terminal: ${r.command}`);
       load();
     } catch (e) { setMsg(String((e as Error).message ?? e)); } finally { setBusy(''); }
   };
@@ -643,7 +643,7 @@ function AiAccounts() {
             <span className={`h-2 w-2 rounded-full ${a.connected ? 'bg-emerald-400' : a.expired ? 'bg-rose-400' : 'bg-slate-500'}`} />
             <span className="font-semibold">{a.name}</span>
             <button onClick={() => login(a)} disabled={!!busy} className={`${btn} ml-auto bg-white/8 hover:bg-white/14 disabled:opacity-40`}>
-              {busy === a.id ? 'Gözləyin…' : a.connected ? 'Hesabı dəyiş' : a.signIn ?? `${a.name}-a daxil ol`}
+              {busy === a.id ? 'Please wait…' : a.connected ? 'Change account' : a.signIn ?? `Sign in to ${a.name}`}
             </button>
           </div>
           {a.account && <div className="mt-1 text-[12px]">{a.account}{a.org && a.org !== `${a.account}'s Organization` ? ` · ${a.org}` : ''}</div>}
@@ -651,26 +651,26 @@ function AiAccounts() {
         </div>
       ))}
       <div className="flex items-center gap-2">
-        <button onClick={() => { setMsg(''); load(); }} className={`${btn} bg-white/8 hover:bg-white/14`}>Yenilə</button>
+        <button onClick={() => { setMsg(''); load(); }} className={`${btn} bg-white/8 hover:bg-white/14`}>Refresh</button>
         {msg && <span className="text-[11.5px] text-muted">{msg}</span>}
       </div>
     </div>
   );
 }
 
-// “＋ AI qoş…”: AI hesabları ayrıca pəncərədə, Redaktəyə girmədən. Bağlananda yeni modellər siyahıya düşür.
+// “＋ Add AI…”: the AI accounts in their own window, without opening Edit. On close, new models show up in the list.
 function AccountsPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', esc); return () => removeEventListener('keydown', esc); }, []);
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60" onClick={onClose}>
       <div className="w-[440px] max-w-[92vw] rounded-xl border border-line bg-[#14161c] p-4 text-ink shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center">
-          <span className="text-[15px] font-semibold">AI qoş</span>
-          <button onClick={onClose} className="ml-auto text-muted hover:text-ink" title="Bağla (Esc)">✕</button>
+          <span className="text-[15px] font-semibold">Add AI</span>
+          <button onClick={onClose} className="ml-auto text-muted hover:text-ink" title="Close (Esc)">✕</button>
         </div>
-        <p className="mb-2 text-[12px] text-muted">Hesabınıza bir dəfə daxil olun: o AI-ın modelləri bütün işçilər üçün siyahıya düşür.</p>
+        <p className="mb-2 text-[12px] text-muted">Sign in to your account once: that AI's models then show up in the list for every worker.</p>
         <AiAccounts />
-        <div className="mt-3 flex justify-end"><button onClick={onClose} className={`${btn} bg-accent/80 hover:bg-accent`}>Hazırdır</button></div>
+        <div className="mt-3 flex justify-end"><button onClick={onClose} className={`${btn} bg-accent/80 hover:bg-accent`}>Done</button></div>
       </div>
     </div>
   );
@@ -682,18 +682,18 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
   const set = (k: keyof OfficeSettings) => (e: { target: { value: string } }) => setS({ ...s, [k]: e.target.value });
   return (
     <div>
-      <span className={label}>Ofisin adı</span><input className={field} value={s.name} onChange={set('name')} />
-      <span className={label}>Sizin adınız</span><input className={field} value={s.ownerName} onChange={set('ownerName')} />
-      <span className={label}>Rəhbərin adı</span><input className={field} value={s.bossName} onChange={set('bossName')} />
-      <span className={label}>Standart AI — öz AI-ı seçilməyən bütün işçilər üçün</span>
+      <span className={label}>Office name</span><input className={field} value={s.name} onChange={set('name')} />
+      <span className={label}>Your name</span><input className={field} value={s.ownerName} onChange={set('ownerName')} />
+      <span className={label}>Boss's name</span><input className={field} value={s.bossName} onChange={set('bossName')} />
+      <span className={label}>Default AI — for every worker with no AI of its own</span>
       <AiSelect value={s.model} onChange={(model) => setS({ ...s, model })} />
-      <span className={label}>AI hesabları — ofis hansı hesabla işləyir</span>
+      <span className={label}>AI accounts — which account the office uses</span>
       <AiAccounts />
       {org.designs.length > 0 && <>
-        <span className={label}>Dizayn</span>
+        <span className={label}>Design</span>
         <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>
       </>}
-      <p className="mt-3 text-[11.5px] text-muted">Adlar və dizayn səhifə yenilənəndən sonra görünür. Rəhbərin qaydaları: office/rehber.md.</p>
+      <p className="mt-3 text-[11.5px] text-muted">Names and design show after the page reloads. The Boss's rules: office/rehber.md.</p>
       <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/office', { patch: s }))} onCancel={() => onDone()} />
     </div>
   );
@@ -701,7 +701,7 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
 
 function AddProject({ onDone }: { onDone: (id?: string) => void }) {
   const [room, setRoom] = useState('');
-  // layihənin qovluğu: yeni boş qovluq və ya kompüterdəki mövcud qovluq (kodunuz)
+  // the project's folder: a new empty folder or an existing folder on this computer (your code)
   const [kind, setKind] = useState<'new' | 'existing'>('new');
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
@@ -715,7 +715,7 @@ function AddProject({ onDone }: { onDone: (id?: string) => void }) {
     try {
       const r = await post<{ path?: string; cancelled?: boolean; unsupported?: boolean; error?: string }>('/api/org/folder/pick', {});
       if (r.path) setFolder(r.path);
-      else if (r.unsupported) setErr('Bu sistemdə seçmə pəncərəsi yoxdur: qovluğun tam yolunu yazın.');
+      else if (r.unsupported) setErr('No folder picker on this system: type the folder\'s full path.');
       else if (r.error) setErr(r.error);
     } catch (e) { setErr(String((e as Error).message ?? e)); }
   };
@@ -727,23 +727,23 @@ function AddProject({ onDone }: { onDone: (id?: string) => void }) {
   );
   return (
     <motion.aside initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} className="w-[440px] shrink-0 border-l border-line bg-[#0b0e16] p-4 text-[12.5px]">
-      <div className="text-[16px] font-semibold">＋ Yeni layihə (otaq)</div>
-      <span className={label}>Otağın adı</span>
+      <div className="text-[16px] font-semibold">＋ New project (room)</div>
+      <span className={label}>Room name</span>
       <input autoFocus className={field} placeholder="Mobile App" value={room} onChange={(e) => setRoom(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-      <span className={label}>Layihənin qovluğu</span>
-      {radio('new', '🆕 Yeni boş qovluq', `workspace/ içində yaranır: sıfırdan başlayan layihə üçün`)}
-      {radio('existing', '📁 Kompüterdəki mövcud qovluq', 'Kodunuz artıq varsa: işçilər həmin qovluqda işləyir')}
+      <span className={label}>Project folder</span>
+      {radio('new', '🆕 New empty folder', `Created in workspace/: for a project starting from scratch`)}
+      {radio('existing', '📁 Existing folder on this computer', 'If you already have code: the workers work in that folder')}
       {kind === 'existing' && (
         <div className="mt-2 flex gap-2">
-          <input className={`${field} !mt-0 flex-1`} placeholder="/Users/siz/Projects/app" value={folder} onChange={(e) => setFolder(e.target.value)} />
-          <button onClick={pick} className={`${btn} shrink-0 bg-white/8 hover:bg-white/14`}>Seç…</button>
+          <input className={`${field} !mt-0 flex-1`} placeholder="/Users/you/Projects/app" value={folder} onChange={(e) => setFolder(e.target.value)} />
+          <button onClick={pick} className={`${btn} shrink-0 bg-white/8 hover:bg-white/14`}>Choose…</button>
         </div>
       )}
-      <p className="mt-3 text-muted">Otaq yaranandan sonra onu xəritədə seçib "✏️ Redaktə" ilə işçi əlavə edin.</p>
+      <p className="mt-3 text-muted">Once the room exists, select it on the Map and add workers with "✏️ Edit".</p>
       {err && <div className="mt-2 text-rose-300">{err}</div>}
       <div className="mt-4 flex gap-2">
-        <button disabled={busy || !room.trim() || (kind === 'existing' && !folder.trim())} onClick={save} className={`${btn} bg-accent text-slate-950 disabled:opacity-50`}>Yarat</button>
-        <button onClick={() => onDone()} className={`${btn} bg-white/8 hover:bg-white/14`}>Ləğv et</button>
+        <button disabled={busy || !room.trim() || (kind === 'existing' && !folder.trim())} onClick={save} className={`${btn} bg-accent text-slate-950 disabled:opacity-50`}>Create</button>
+        <button onClick={() => onDone()} className={`${btn} bg-white/8 hover:bg-white/14`}>Cancel</button>
       </div>
     </motion.aside>
   );

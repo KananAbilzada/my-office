@@ -110,7 +110,7 @@ export class PluginAdapter implements AgentDataAdapter {
   /** Is this sub-agent a person in project.json (not a helper such as web-fetch or Explore)? */
   private known(ev: HookEvent, agent?: string | null) { return !!PROFILES[keyFor(ev.project ?? '', agent)]; }
   /** The person an event belongs to. A helper sub-agent that is not in project.json shows on the worker
-   *  whose session started it (ev.owner), and only in the Rəhbər's own sessions on the Rəhbər. */
+   *  whose session started it (ev.owner), and only in the Boss's own sessions on the Boss. */
   private who(ev: HookEvent, agent?: string | null) {
     const k = keyFor(ev.project ?? '', agent);
     if (PROFILES[k]) return k;
@@ -281,7 +281,7 @@ export class PluginAdapter implements AgentDataAdapter {
         this.log(LEAD, 'status', 'Session closed');
         return;
       case 'UserPromptSubmit': {
-        // My Office: a session started straight on a worker (e.g. a task the Rəhbər assigned) belongs to that worker
+        // My Office: a session started straight on a worker (e.g. a task the Boss assigned) belongs to that worker
         const boss = this.who(ev, ev.agent_type);
         // a background sub-agent reporting back arrives as a prompt; it is not a new request
         const note = taskNotification(ev.prompt);
@@ -373,7 +373,7 @@ export class PluginAdapter implements AgentDataAdapter {
         return;
       }
       case 'Stop': {
-        // My Office: a worker's own session finished (not the Rəhbər's)
+        // My Office: a worker's own session finished (not the Boss's)
         const boss = this.who(ev, ev.agent_type);
         this.dropUnlaunched(ev.session_id);
         // My Office: one of the worker's chats ended while another of their chats is still working

@@ -1,4 +1,4 @@
-// My Office: task papers. The Rəhbər's tasks start at once (the server does not wait for the page). When a worker
+// My Office: task papers. The Boss's tasks start at once (the server does not wait for the page). When a worker
 // asks a teammate (ask_teammate), the asker walks the paper to that teammate's desk and tells the server it was
 // delivered; only then does the teammate's session start.
 import { useOffice } from '../store/useOffice';

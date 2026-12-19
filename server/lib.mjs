@@ -1,10 +1,10 @@
-// Server, hook və skriptlər üçün ortaq parametrlər.
+// Shared settings for the server, the hook and the scripts.
 //
-// Hər şey My Office qovluğunda saxlanılır:
-//   projects/<ad>/project.json  layihənin otağı: otaq adı, rəngi, işçiləri
-//   projects/<ad>/agents/*.md   Claude Code agentləri
-//   .runtime/links.json         bu kompüterdə hansı layihənin harada olduğu (köçürüləndə yenidən yaradılır)
-// Bina (bütün otaqlar) server/building.mjs-də layihələrdən avtomatik qurulur.
+// Everything is kept in the My Office folder:
+//   projects/<name>/project.json  the project's room: room name, color, workers
+//   projects/<name>/agents/*.md   Claude Code agents
+//   .runtime/links.json           where each project lives on this computer (rebuilt after a move)
+// The building (all rooms) is built automatically from the projects in server/building.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -12,18 +12,18 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HOST = '127.0.0.1';
-// port: MY_OFFICE_PORT, yoxsa office.json → "port", yoxsa 4800 (bir kompüterdə iki ofis ayrı portlarda işləyə bilir)
+// port: MY_OFFICE_PORT, else office.json → "port", else 4800 (two offices can run on one computer on separate ports)
 const officePort = () => { try { return Number(JSON.parse(fs.readFileSync(path.join(ROOT, 'office.json'), 'utf8')).port) || 0; } catch { return 0; } };
 export const PORT = Number(process.env.MY_OFFICE_PORT || officePort() || 4800);
-/** agent faylında və office.json-da yazıla bilən model: "claude-opus-5-5", "opus" və ya "provayder/model" */
+/** model that can be written in an agent file and in office.json: "claude-opus-5-5", "opus" or "provider/model" */
 export const MODEL_RE = /^[\w.\-[\]]{1,60}$|^[\w.-]{1,40}\/[\w.\-:/@]{1,100}$/;
 export const RUNTIME = path.join(ROOT, '.runtime');
 export const PROJECTS = path.join(ROOT, 'projects');
 const TOKEN_FILE = path.join(RUNTIME, 'token');
 const LINKS_FILE = path.join(RUNTIME, 'links.json');
 
-// Hook-un serverə hadisə göndərə bilməsi üçün gizli açar.
-// Brauzerdəki başqa saytlar bu açarı bilmir, ona görə saxta hadisə göndərə bilmirlər.
+// Secret key that lets the hook send events to the server.
+// Other sites in the browser do not know this key, so they cannot send fake events.
 export function ensureToken() {
   try {
     return fs.readFileSync(TOKEN_FILE, 'utf8').trim();
@@ -39,7 +39,7 @@ export function readToken() {
   try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { return null; }
 }
 
-// ---------- layihə bağlantıları ----------
+// ---------- project links ----------
 export function readLinks() {
   try { return JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); } catch { return {}; }
 }
@@ -52,7 +52,7 @@ export const projectDir = (name) => path.join(PROJECTS, name);
 export const projectFile = (name) => path.join(PROJECTS, name, 'project.json');
 export const agentsDir = (name) => path.join(PROJECTS, name, 'agents');
 
-// Layihənin real qovluğu: bağlantı varsa ora, yoxsa projects/<ad> özü
+// The project's real folder: the link if there is one, else projects/<name> itself
 export const projectPath = (name) => readLinks()[name] ?? projectDir(name);
 
 export function listProjects() {

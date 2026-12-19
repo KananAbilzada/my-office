@@ -4,12 +4,12 @@ AI agentləriniz üçün 3D ofis: **Claude**, **ChatGPT** və **Gemini**, hər b
 
 - **Rəhbər** — bütün ofis üçün bir nəfər: tapşırığı oxuyub düzgün işçiyə verir.
 - **İşçilər** — AI agentləri; hər birinin öz qovluğu, qaydaları, qadağaları və istəsəniz öz AI-ı var.
-- **🕸 Xəritə** — kim kimə tabedir, kimin hansı qaydası, qadağası və access-i var (canlı); elə oradan dəyişmək də olur.
+- **🕸 Map** — kim kimə tabedir, kimin hansı qaydası, qadağası və access-i var (canlı); elə oradan dəyişmək də olur.
 - **Agent Activity** — işçilər layihələrə görə qruplaşıb: işləyən layihə və işçilər yuxarıda, hər qrup bir kliklə yığılır.
 
 ![İlk açılışda ofis: demo dizaynda Demo Studio komandası](docs/screenshots/office.jpg)
 
-| 🕸 Xəritə | ✏️ Xəritədə qayda və qadağa redaktəsi |
+| 🕸 Map | ✏️ Xəritədə qayda və qadağa redaktəsi |
 |---|---|
 | ![Xəritə](docs/screenshots/map.jpg) | ![Redaktə](docs/screenshots/map-edit.jpg) |
 
@@ -39,12 +39,12 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 
 | İstəyirəm… | Belə edin |
 |---|---|
-| Öz layihəmi (otaq) əlavə edim | 🕸 Xəritə → **＋ Layihə**: yeni boş qovluq və ya kompüterdəki mövcud qovluq (**Seç…**). Və ya `npm run office` → **Add a project**. Binada üç komanda otağı var: artıq layihələr xəritədə və söhbətlərdə olur, 3D-də yox |
-| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: frontend, backend, iOS, Android, marketinq, lead…) — və ya 🕸 Xəritədə layihəni seçin → ✏️ Redaktə |
-| Agentin qaydasını, qadağasını dəyişim | 🕸 Xəritə → işçiyə klik → ✏️ Redaktə, və ya `npm run office` |
-| Ofisin, Rəhbərin adını dəyişim | 🕸 Xəritə → öz kartınıza (ən yuxarı) klik → ✏️ Redaktə |
-| Rəhbərin öz qaydalarını dəyişim | 🕸 Xəritə → Rəhbərə klik → ✏️ Redaktə (və ya `office/rehber.md`) |
-| Rəhbərin işi necə payladığını dəyişim | 🕸 Xəritə → layihəyə klik → ✏️ Redaktə (və ya `office/rehber.md`) |
+| Öz layihəmi (otaq) əlavə edim | 🕸 Map → **＋ Project**: yeni boş qovluq və ya kompüterdəki mövcud qovluq (**Choose…**). Və ya `npm run office` → **Add a project**. Binada üç komanda otağı var: artıq layihələr xəritədə və söhbətlərdə olur, 3D-də yox |
+| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: frontend, backend, iOS, Android, marketinq, lead…) — və ya 🕸 Map-da layihəni seçin → ✏️ Edit |
+| Agentin qaydasını, qadağasını dəyişim | 🕸 Map → işçiyə klik → ✏️ Edit, və ya `npm run office` |
+| Ofisin, Rəhbərin adını dəyişim | 🕸 Map → öz kartınıza (ən yuxarı) klik → ✏️ Edit |
+| Rəhbərin öz qaydalarını dəyişim | 🕸 Map → Rəhbərə klik → ✏️ Edit (və ya `office/rehber.md`) |
+| Rəhbərin işi necə payladığını dəyişim | 🕸 Map → layihəyə klik → ✏️ Edit (və ya `office/rehber.md`) |
 | Öz 3D dizaynımı qoyum | [docs/DESIGN.md](docs/DESIGN.md) |
 | Arxa planda işləsin (Mac) | `npm run service:install` |
 
@@ -62,13 +62,13 @@ Hər işçi başqa AI ilə işləyə bilər, hamısı eyni vaxtda. Hər AI-ı ş
 
 Öz AI-ı seçilməyən işçi ofisin standart AI-ı ilə işləyir (quraşdırmada seçilir).
 
-- **Bir işçi:** 🕸 Xəritə → işçiyə klikləyin → panelin yuxarısında **AI** (Rəhbər üçün də). Və ya işçinin faylında `model:` (Rəhbər: `office.json`-da `"agentModels": { "main": ... }`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
-- **Bütün ofis:** 🕸 Xəritə → ofis → Redaktə → standart AI. Və ya `office.json`-da `"model"`.
+- **Bir işçi:** 🕸 Map → işçiyə klikləyin → panelin yuxarısında **AI** (Rəhbər üçün də). Və ya işçinin faylında `model:` (Rəhbər: `office.json`-da `"agentModels": { "main": ... }`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
+- **Bütün ofis:** 🕸 Map → ofis → **Edit** → **Default AI**. Və ya `office.json`-da `"model"`.
 - **Bir söhbət:** söhbətin yuxarısındakı model siyahısı. Başqa AI-a keçid yeni sessiya açır, əvvəlki söhbət ona mətn kimi verilir.
 
-ChatGPT-ni qoşmaq üçün söhbətin model siyahısının və ya 🕸 Xəritədəki istənilən AI siyahısının sonunda **＋ AI qoş…** seçin: AI hesabları pəncərəsi açılır (aşağıdakı **AI hesabları** ilə eynidir). OpenAI-ın Codex-i (`@openai/codex`, təxminən 370 MB) `.runtime/codex`-ə yüklənir və brauzerdə ChatGPT giriş səhifəsi açılır.
+ChatGPT-ni qoşmaq üçün söhbətin model siyahısının və ya 🕸 Map-dakı istənilən AI siyahısının sonunda **＋ Add AI…** seçin: AI hesabları pəncərəsi açılır (aşağıdakı **AI hesabları** ilə eynidir). OpenAI-ın Codex-i (`@openai/codex`, təxminən 370 MB) `.runtime/codex`-ə yüklənir və brauzerdə ChatGPT giriş səhifəsi açılır.
 
-Gemini-ni də eyni yolla qoşursunuz: **＋ Gemini qoş…**. Google-un Antigravity CLI-ı (`agy`, təxminən 110 MB, Google-un SHA-512-si ilə yoxlanılır) `.runtime/gemini`-yə yüklənir və Google giriş səhifəsi açılır. Google dəyişdirilməmiş `agy`-ni ACP ilə başqa proqramdan işlətməyə icazə verir ([FAQ](https://antigravity.google/docs/faq/)). Girişi `agy` özü saxlayır (Keychain, `~/.gemini`): bu kompüterdə `agy` işlədən başqa proqramlar da eyni hesabı görür.
+Gemini-ni də eyni yolla qoşursunuz: **＋ Add AI…**. Google-un Antigravity CLI-ı (`agy`, təxminən 110 MB, Google-un SHA-512-si ilə yoxlanılır) `.runtime/gemini`-yə yüklənir və Google giriş səhifəsi açılır. Google dəyişdirilməmiş `agy`-ni ACP ilə başqa proqramdan işlətməyə icazə verir ([FAQ](https://antigravity.google/docs/faq/)). Girişi `agy` özü saxlayır (Keychain, `~/.gemini`): bu kompüterdə `agy` işlədən başqa proqramlar da eyni hesabı görür.
 
 ChatGPT və Gemini-dən əvvəl bilin:
 
@@ -80,7 +80,7 @@ ChatGPT və Gemini-dən əvvəl bilin:
 
 ### AI hesabları
 
-🕸 Xəritə → **Siz** → redaktə → **AI hesabları**: ofisdə hər AI hansı hesabla işləyir, yanında giriş və ya hesabı dəyişmək düyməsi. Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə olur: parolu və kodları özünüz yazırsınız.
+🕸 Map → **You** → **Edit** → **AI accounts**: ofisdə hər AI hansı hesabla işləyir, yanında giriş və ya hesabı dəyişmək düyməsi. Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə olur: parolu və kodları özünüz yazırsınız.
 
 Ofisin girişi Claude app-dən və Chrome extension-dan ayrıdır. Claude in Chrome və claude.ai konnektorları Claude hesabına bağlıdır, ona görə extension ofislə eyni hesabla daxil olmalıdır. Hesab dəyişəndə ofis bunu söhbətdə sizə və işçiyə deyir: işçi "giriş yoxdur" əvəzinə səbəbi göstərir. Yoxlama yerli faylı oxuyur, token getmir.
 

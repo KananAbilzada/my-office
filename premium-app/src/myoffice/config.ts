@@ -4,7 +4,7 @@
 
 export interface OfficePerson {
   key: string;        // "<project>:<agent>", e.g. "demo:frontend"; this is the AgentId everywhere in the app
-  agent: string;      // "main" for the project's lead (Rəhbər), otherwise the sub-agent name
+  agent: string;      // "main" for the project's lead (Boss), otherwise the sub-agent name
   project: string;
   name: string;
   role: string;
@@ -39,9 +39,9 @@ export async function loadConfig(): Promise<OfficeConfig> {
     row: Number(p.row) > 0 ? Number(p.row) : undefined,
     teamLead: (p as Record<string, unknown>).teamLead === true,
   }));
-  // One Rəhbər for the whole office: every project's main session is shown on the same person.
+  // One Boss for the whole office: every project's main session is shown on the same person.
   const leads = people.filter((p) => p.agent === 'main');
-  const lead: OfficePerson = { ...(leads[0] ?? { name: 'Rəhbər', role: 'Rəhbər', color: '#2b2f3a', project: '', roomName: '' }), key: LEAD, agent: 'main' } as OfficePerson;
+  const lead: OfficePerson = { ...(leads[0] ?? { name: 'Boss', role: 'Boss', color: '#2b2f3a', project: '', roomName: '' }), key: LEAD, agent: 'main' } as OfficePerson;
   const cfg = { design: c.design, name: c.name ?? 'Office', rooms: c.teamRooms ?? (c.projects ?? []).map((p: OfficeProject) => p.room), people: [lead, ...people.filter((p) => p.agent !== 'main')], projects: c.projects ?? [] };
   globalThis.__MY_OFFICE__ = cfg;
   document.title = cfg.name;
@@ -61,12 +61,12 @@ export const offBuilding = (projectId: string) => {
   const p = office().projects.find((x) => x.id === projectId);
   return !!p && !shownRooms().has(String(p.room ?? '').toLowerCase());
 };
-/** The person a hook event belongs to: a project's sub-agent, or the office's one Rəhbər. */
+/** The person a hook event belongs to: a project's sub-agent, or the office's one Boss. */
 export const keyFor = (project: string, agent?: string | null) => (!agent || agent === 'main' ? LEAD : `${project}:${agent}`);
 export const personOf = (key: string) => office().people.find((p) => p.key === key);
 export const gender = (p: OfficePerson): 'f' | 'm' => (/female/i.test(p.model ?? '') ? 'f' : 'm');
 
-/** The original office's desk/screen style a person gets: the Rəhbər is the manager; others by their agent name. */
+/** The original office's desk/screen style a person gets: the Boss is the manager; others by their agent name. */
 export type DeskStyle = 'manager' | 'developer' | 'designer' | 'qa' | 'research' | 'marketing';
 export function styleOf(key: string): DeskStyle {
   if (key === LEAD) return 'manager';

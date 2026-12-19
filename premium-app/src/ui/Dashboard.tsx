@@ -8,11 +8,11 @@ import { AgentBadge, Btn, Progress, Section, StatusPill, clock } from './common'
 
 export const EXAMPLES = ['Create a modern e-commerce website.', 'Build an admin dashboard with charts', 'Landing page for a coffee brand'];
 
-// My Office: a general task goes to the Rəhbər (the office boss), who hands it to the right person in the team.
+// My Office: a general task goes to the Boss (the office boss), who hands it to the right person in the team.
 function TaskInput() {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
-  const lead = PROFILES[LEAD]?.name ?? 'Rəhbər';
+  const lead = PROFILES[LEAD]?.name ?? 'Boss';
   const go = () => {
     const t = text.trim();
     if (!t) return;
@@ -20,7 +20,7 @@ function TaskInput() {
     sendToLead(t).then(() => setText('')).catch((e: Error) => setError(e.message));
   };
   return (
-    <Section title={`${lead}-a tapşırıq`}>
+    <Section title={`Task for ${lead}`}>
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } }}
         onPaste={(e) => {
@@ -30,10 +30,10 @@ function TaskInput() {
           pasteToLead(files, text.trim());
           setText('');
         }}
-        placeholder={`Ümumi tapşırıq: ${lead} layihəni və işçini seçir, işçi dərhal başlayır`}
+        placeholder={`General task: ${lead} picks the project and the worker, who starts at once`}
         className="w-full resize-none rounded-lg border border-line bg-black/30 px-3 py-2 text-[13px] outline-none placeholder:text-muted/70 focus:border-accent/60" />
       <div className="mt-2 flex items-center gap-2">
-        <Btn variant="primary" onClick={go} disabled={!text.trim()}>▶ Göndər</Btn>
+        <Btn variant="primary" onClick={go} disabled={!text.trim()}>▶ Send</Btn>
         {error && <span className="text-[11px] text-red-400">{error}</span>}
       </div>
     </Section>
@@ -77,8 +77,8 @@ function Stats() {
 
 const BUSY_RANK: Record<string, number> = { working: 0, thinking: 0, error: 1, completed: 2 };
 
-// Agent Activity: agentlər otaqlara (layihələrə) görə qruplaşır; Rəhbər ofis qrupundadır.
-// İşləyən qrup yuxarıda, qrupun içində işləyənlər yuxarıda; qrupu başlığa basıb yığmaq olar (yadda qalır).
+// Agent Activity: agents are grouped by room (project); the Boss is in the office group.
+// Working groups on top, and inside a group the working ones on top; click a group's header to collapse it (remembered).
 const ACTIVE = ['working', 'thinking', 'error'];
 const COLLAPSE_KEY = 'myoffice.activity.collapsed';
 const readCollapsed = (): Record<string, boolean> => {
@@ -113,7 +113,7 @@ function AgentActivity() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (k: string) => setCollapsed((c) => {
     const n = { ...c, [k]: !c[k] };
-    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(n)); } catch { /* yaddaş yoxdursa, sadəcə bu sessiyada */ }
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(n)); } catch { /* no storage: just for this session */ }
     return n;
   });
   const groups = useMemo(() => {
@@ -122,13 +122,13 @@ function AgentActivity() {
       if (agents[id].vacant) return;
       const p = personOf(id);
       const key = id === LEAD || !p ? '__office' : p.project;
-      const name = key === '__office' ? 'Ofis' : p!.roomName || p!.project;
+      const name = key === '__office' ? 'Office' : p!.roomName || p!.project;
       const g = byKey.get(key) ?? { key, name, ids: [], order: key === '__office' ? -1 : i };
       g.ids.push(id);
       byKey.set(key, g);
     });
     return [...byKey.values()].map((g) => {
-      // işləyənlər yuxarıda: işləyir/düşünür/xəta → yenicə bitirib → qalanlar (öz sırası ilə)
+      // working ones on top: working/thinking/error → just finished → the rest (in their own order)
       const ids = g.ids.map((id, i) => ({ id, i, rank: BUSY_RANK[agents[id].status] ?? 9 }))
         .sort((x, y) => x.rank - y.rank || x.i - y.i).map((x) => x.id);
       const active = ids.filter((id) => ACTIVE.includes(agents[id].status)).length;
@@ -142,13 +142,13 @@ function AgentActivity() {
           const shut = !!collapsed[g.key];
           return (
             <div key={g.key} className="flex flex-col gap-1">
-              <button onClick={() => toggle(g.key)} title={shut ? 'Qrupu aç' : 'Qrupu yığ'}
+              <button onClick={() => toggle(g.key)} title={shut ? 'Expand group' : 'Collapse group'}
                 className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-[10.5px] font-semibold uppercase tracking-wider text-muted hover:bg-white/5">
                 <span className={`inline-block w-2.5 transition-transform ${shut ? '' : 'rotate-90'}`}>▸</span>
                 <span className="truncate">{g.name}</span>
                 <span className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-bold tabular-nums normal-case tracking-normal"
                   style={{ color: g.active ? '#22c55e' : undefined, background: g.active ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.05)' }}>
-                  {g.active ? `${g.active}/${g.ids.length} işləyir` : g.ids.length}
+                  {g.active ? `${g.active}/${g.ids.length} working` : g.ids.length}
                 </span>
               </button>
               {!shut && (

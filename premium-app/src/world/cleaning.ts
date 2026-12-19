@@ -5,8 +5,8 @@ import { TEAM } from '../myoffice/wing';
 
 /** Room names as the office shows them (team rooms keep their own names). */
 const NAMES: Record<string, string> = {
-  meeting: 'İclas otağı', manager: 'Rəhbər', corridor: 'Dəhliz', kitchen: 'Mətbəx',
-  'wc-women': 'WC', 'wc-men': 'WC', lounge: 'İstirahət otağı',
+  meeting: 'Meeting room', manager: 'Boss', corridor: 'Corridor', kitchen: 'Kitchen',
+  'wc-women': 'WC', 'wc-men': 'WC', lounge: 'Rest room',
 };
 /** The round: the team rooms in their order, then the shared rooms along the way back. */
 const ORDER = [...TEAM.rooms.map((r) => r.id), 'lounge', 'wc-men', 'wc-women', 'kitchen', 'corridor', 'meeting', 'manager'];
@@ -16,7 +16,7 @@ export interface Stop { room: string; name: string; at: P }
 const CLEAR = 0.55;  // she mops with room to swing the mop: this far from any furniture or wall
 const SEAT_GAP = 1.1; // …and this far from where anybody sits
 
-/** Where people sit: chairs at every cubicle, the Rəhbər, the meeting table, the coffee bar. */
+/** Where people sit: chairs at every cubicle, the Boss, the meeting table, the coffee bar. */
 const SEATS: P[] = [
   ...CUBICLE_DESKS.map((d) => deskLocal(d, d.rot, 0, 0.82)),
   { x: LEAD_DESK.x, z: LEAD_DESK.z - 0.82 }, ...MEETING_SEATS, ...GUEST_SEATS, ...COFFEE_SPOTS,

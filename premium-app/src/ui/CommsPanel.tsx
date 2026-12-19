@@ -20,7 +20,7 @@ export function CommsFeed({ filter, max = 60, height = 'max-h-72' }: { filter?: 
           <motion.div key={m.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}
             // My Office: a question/permission line flies the camera to the asker and opens their panel
             {...(m.ask ? {
-              role: 'button', tabIndex: 0, title: 'Soruşana yaxınlaş',
+              role: 'button', tabIndex: 0, title: 'Zoom to the asker',
               onClick: () => select(m.from as AgentId),
               onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(m.from as AgentId); } },
             } : {})}
@@ -35,7 +35,7 @@ export function CommsFeed({ filter, max = 60, height = 'max-h-72' }: { filter?: 
             </div>
             <div className="mt-0.5 flex items-center text-[12.5px] leading-snug text-ink/90">
               <span>{m.text}</span>
-              {m.ask && <span className="ml-auto text-[10.5px] font-semibold text-amber-300/80">Bax →</span>}
+              {m.ask && <span className="ml-auto text-[10.5px] font-semibold text-amber-300/80">View →</span>}
             </div>
           </motion.div>
         ))}

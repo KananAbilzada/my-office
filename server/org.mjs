@@ -1,7 +1,7 @@
-// Ofis xəritəsi (org graph): kim kimdir, kim kimə tabedir, kimin hansı qaydası və access-i var.
-// Hər sorğuda fayllardan yenidən qurulur, ona görə həmişə canlıdır: agent/qayda dəyişəndə xəritə özü yenilənir.
-//   Mənbələr: office.json, projects/*/project.json, projects/*/agents/*.md, office/rehber.md,
-//   serverin sessiyalara verdiyi alətlər (office.mjs, tasks.mjs) və canlı vəziyyət (tasks.snapshot).
+// The office Map (org graph): who is who, who reports to whom, who has which rules and access.
+// Rebuilt from the files on every request, so it is always live: when an agent or rule changes, the Map updates itself.
+//   Sources: office.json, projects/*/project.json, projects/*/agents/*.md, office/rehber.md,
+//   the tools the server gives the sessions (office.mjs, tasks.mjs) and the live state (tasks.snapshot).
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -16,7 +16,7 @@ const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const readRules = (f) => fillNames(read(f));
 const home = (p) => (p && p.startsWith(os.homedir()) ? `~${p.slice(os.homedir().length)}` : p);
 
-/** agent .md → { fm: {açar: dəyər}, body, sections: [{title, body}] } */
+/** agent .md → { fm: {key: value}, body, sections: [{title, body}] } */
 function parseMd(text) {
   const m = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n?/);
   const fm = {};
@@ -26,7 +26,7 @@ function parseMd(text) {
   }
   const body = m ? text.slice(m[0].length) : text;
   const sections = [];
-  let cur = { title: 'Giriş', body: [] };
+  let cur = { title: 'Intro', body: [] };
   for (const line of body.split('\n')) {
     const h = line.match(/^#{1,3}\s+(.+)$/);
     if (h) { if (cur.body.join('').trim()) sections.push(cur); cur = { title: h[1].trim(), body: [] }; continue; }
@@ -36,7 +36,7 @@ function parseMd(text) {
   return { fm, body: body.trim(), sections: sections.map((s) => ({ title: s.title, body: s.body.join('\n').trim() })) };
 }
 
-/** rehber.md "İşçi seçmək": **Otaq** (`id`): altındakı bənd sətirləri — layihəyə iş necə yönləndirilir. */
+/** rehber.md "Choosing a worker": the bullet lines under **Room** (`id`): — how work is routed to a project. */
 function routingRules(text) {
   const out = {};
   const re = /\*\*([^*]+)\*\*\s*\(`([\w-]+)`\):?\s*\n((?:\s*-\s.*\n?)+)/g;
@@ -49,7 +49,7 @@ function mcpNames(dir) {
   try { return Object.keys(JSON.parse(read(path.join(dir, '.mcp.json'))).mcpServers ?? {}); } catch { return []; }
 }
 
-/** Canlı vəziyyət: bu agentin söhbətləri, işləyirmi, son aktivlik. */
+/** Live state: this agent's chats, whether it is working, last activity. */
 function liveOf(states, project, agent) {
   const mine = states.filter((s) => s.project === project && s.agent === agent);
   const running = mine.filter((s) => s.running || s.turn);
@@ -67,48 +67,48 @@ function liveOf(states, project, agent) {
 export function buildOrg({ projects, states = [] }) {
   const settings = officeSettings();
   const chrome = settings.chrome !== false;
-  const model = settings.model ?? 'standart';
+  const model = settings.model ?? 'default';
   const effort = settings.effort ?? null;
   const nodes = [];
   const edges = [];
   const edge = (from, to, kind, label) => edges.push({ from, to, kind, label });
 
-  // ---------- Siz ----------
+  // ---------- You ----------
   nodes.push({
-    id: 'user', kind: 'owner', name: settings.ownerName || 'Siz', role: 'Ofisin sahibi', color: '#f5b544',
-    summary: 'Bütün ofis sizə tabedir. İstənilən işçinin panelini açıb birbaşa danışa, işini dayandıra, geri qaytara və rejimini (icazələri) dəyişə bilərsiniz.',
+    id: 'user', kind: 'owner', name: settings.ownerName || 'You', role: 'Office owner', color: '#f5b544',
+    summary: 'The whole office reports to you. You can open any worker\'s panel and talk to them directly, stop their work, rewind it and change their mode (permissions).',
     access: [
-      { label: 'Hər kəsə birbaşa yazmaq', detail: 'Masaya klik → söhbət paneli', ok: true },
-      { label: 'Təhlükəli addımları təsdiqləmək', detail: 'İşçi "default" rejimdə icazə soruşanda cavabı siz verirsiniz', ok: true },
-      { label: 'Ofis ayarları', detail: 'office.json: model, effort, Chrome, kontekst pəncərəsi', ok: true },
+      { label: 'Write to anyone directly', detail: 'Click a desk → chat panel', ok: true },
+      { label: 'Approve risky steps', detail: 'When a worker in "default" mode asks for permission, you answer', ok: true },
+      { label: 'Office settings', detail: 'office.json: model, effort, Chrome, context window', ok: true },
     ],
     rules: [], limits: [],
   });
 
-  // ---------- Rəhbər ----------
+  // ---------- Boss ----------
   const rehberMd = readRules(path.join(ROOT, 'office', 'rehber.md'));
   const rehber = parseMd(rehberMd);
   const routes = routingRules(rehberMd);
   const main = projects.find((p) => !p.error)?.people?.find((x) => x.agent === 'main');
   nodes.push({
-    id: 'rehber', kind: 'boss', name: settings.bossName || main?.name || 'Rəhbər', role: 'Bütün ofisin Rəhbəri', color: main?.shirt ?? '#2b2f3a',
-    summary: 'Heç bir layihəyə bağlı deyil. Tapşırığı alır, hansı layihə və işçiyə aid olduğunu seçir və assign_task ilə göndərir, işçi dərhal başlayır.',
+    id: 'rehber', kind: 'boss', name: settings.bossName || main?.name || 'Boss', role: 'Boss of the whole office', color: main?.shirt ?? '#2b2f3a',
+    summary: 'Tied to no project. Takes the task, picks which project and worker it belongs to and sends it with assign_task; the worker starts at once.',
     model: officeAgentModel(settings, 'main') ?? model, effort, rulesFile: 'office/rehber.md',
     edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber'), model: officeAgentModel(settings, 'main') ?? 'inherit', modelAgent: 'main' },
     rules: rehber.sections,
-    limits: ['Kod yazmır, fayl oxumur, əmr işlətmir', 'Layihə işini özü görmür — işçiyə verir', 'Siyahıda olmayan layihəyə (məs. qoşulmamış otaq) heç kimi göndərmir'],
+    limits: ['Does not write code, read files or run commands', 'Does not do project work itself — gives it to a worker', 'Sends no one to a project that is not in the list (e.g. a room that is not connected)'],
     access: [
-      { label: 'assign_task', detail: 'Tapşırığı istənilən layihənin istənilən işçisinə göndərir', ok: true },
-      { label: 'Claude in Chrome', detail: 'Sizin Chrome-unuz — linkə baxmaq, səhifəni oxumaq', ok: chrome },
-      { label: 'Fayllar / terminal', detail: 'Yoxdur (tools: [])', ok: false },
-      { label: 'claude.ai konnektorları (Slack, Gmail…)', detail: 'Söndürülüb (token qənaəti)', ok: false },
-      { label: 'Pluginlər, skill-lər, CLAUDE.md', detail: 'Yüklənmir (settingSources: [])', ok: false },
+      { label: 'assign_task', detail: 'Sends a task to any worker in any project', ok: true },
+      { label: 'Claude in Chrome', detail: 'Your Chrome — open a link, read a page', ok: chrome },
+      { label: 'Files / terminal', detail: 'None (tools: [])', ok: false },
+      { label: 'claude.ai connectors (Slack, Gmail…)', detail: 'Turned off (saves tokens)', ok: false },
+      { label: 'Plugins, skills, CLAUDE.md', detail: 'Not loaded (settingSources: [])', ok: false },
     ],
     live: liveOf(states, 'office', 'main'),
   });
-  edge('user', 'rehber', 'command', 'tapşırıq verir');
+  edge('user', 'rehber', 'command', 'gives tasks');
 
-  // ---------- Layihələr (otaqlar) və işçilər ----------
+  // ---------- Projects (rooms) and workers ----------
   const ok = projects.filter((p) => !p.error);
   const connected = new Set(ok.map((p) => p.room));
   for (const p of ok) {
@@ -117,14 +117,14 @@ export function buildOrg({ projects, states = [] }) {
     const skills = listDir(path.join(p.path, '.claude', 'skills'));
     const mcps = mcpNames(p.path);
     nodes.push({
-      id: pid, kind: 'project', name: p.room ?? p.id, role: `Layihə · ${p.id}`, color: '#5b8def',
-      summary: `${people.length} işçi. Qovluq: ${home(p.path)}`,
+      id: pid, kind: 'project', name: p.room ?? p.id, role: `Project · ${p.id}`, color: '#5b8def',
+      summary: `${people.length} ${people.length === 1 ? 'worker' : 'workers'}. Folder: ${home(p.path)}`,
       path: home(p.path),
-      rules: routes[p.id] ? [{ title: 'Rəhbər işi necə yönləndirir', body: routes[p.id].map((r) => `- ${r}`).join('\n') }] : [],
+      rules: routes[p.id] ? [{ title: 'How the Boss routes work', body: routes[p.id].map((r) => `- ${r}`).join('\n') }] : [],
       limits: [],
       access: [
-        { label: 'Layihə skill-ləri', detail: skills.length ? skills.join(', ') : 'yoxdur', ok: skills.length > 0 },
-        { label: 'Layihə MCP serverləri (.mcp.json)', detail: mcps.length ? mcps.join(', ') : 'yoxdur', ok: mcps.length > 0 },
+        { label: 'Project skills', detail: skills.length ? skills.join(', ') : 'none', ok: skills.length > 0 },
+        { label: 'Project MCP servers (.mcp.json)', detail: mcps.length ? mcps.join(', ') : 'none', ok: mcps.length > 0 },
       ],
       live: { working: people.some((x) => liveOf(states, p.id, x.agent).working) },
       edit: { id: p.id, routing: routes[p.id] ?? [] },
@@ -138,7 +138,7 @@ export function buildOrg({ projects, states = [] }) {
       const md = parseMd(raw);
       const doc = parseAgent(raw);
       const mdl = md.fm.model && md.fm.model !== 'inherit' ? md.fm.model : model;
-      const isClaude = providerOf(mdl).id === 'claude'; // Chrome, konnektorlar və skill-lər yalnız Claude işçilərindədir
+      const isClaude = providerOf(mdl).id === 'claude'; // Chrome, connectors and skills exist only for Claude workers
       const limitsSec = md.sections.filter((s) => isLimitsTitle(s.title));
       const limits = limitsSec.flatMap((s) => s.body.split('\n').filter((l) => /^\s*[-*\d]/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim())).filter(Boolean);
       const mates = people.filter((x) => x.agent !== person.agent);
@@ -152,16 +152,16 @@ export function buildOrg({ projects, states = [] }) {
         rules: md.sections,
         limits,
         access: [
-          { label: `Fayllar və terminal (${({ claude: 'Claude Code', codex: 'Codex (ChatGPT)', gemini: 'Antigravity CLI (Gemini)' })[providerOf(mdl).id]} alətləri)`, detail: `İş qovluğu: ${ownDir}${person.dir ? ` (sessiya ${home(p.path)}-də başlayır, qaydalar onu öz qovluğu ilə məhdudlaşdırır)` : ''}`, ok: true },
-          { label: 'Təhlükəli addımlarda icazə', detail: 'Söhbətin rejimindən asılıdır (default: soruşur; paneldən dəyişilir)', ok: true },
-          { label: 'ask_teammate', detail: mates.length ? `Yaza bilər: ${mates.map((x) => x.name).join(', ')}` : 'Komanda yoldaşı yoxdur', ok: mates.length > 0 },
-          ...(person.teamLead ? [{ label: 'Komandaya iş paylamaq', detail: 'Alt-agent (Task) kimi və ya ask_teammate ilə — hamıya tapşırıq verə bilər', ok: true }] : []),
-          { label: 'Claude in Chrome', detail: 'Sizin Chrome-unuz (açdığı tab-ları sonda bağlayır)', ok: chrome && isClaude },
-          { label: 'claude.ai konnektorları + pluginlər, skill-lər, CLAUDE.md', detail: isClaude ? 'Hesabınızdakı və layihədəki hər şey yüklənir' : 'Yalnız Claude ilə işləyən işçilərdə var', ok: isClaude },
-          ...(isClaude && skills.length ? [{ label: 'Layihə skill-ləri', detail: skills.join(', '), ok: true }] : []),
+          { label: `Files and terminal (${({ claude: 'Claude Code', codex: 'Codex (ChatGPT)', gemini: 'Antigravity CLI (Gemini)' })[providerOf(mdl).id]} tools)`, detail: `Work folder: ${ownDir}${person.dir ? ` (the session starts in ${home(p.path)}, the rules keep it to its own folder)` : ''}`, ok: true },
+          { label: 'Permission for risky steps', detail: 'Depends on the chat\'s mode (default: asks; change it in the panel)', ok: true },
+          { label: 'ask_teammate', detail: mates.length ? `Can write to: ${mates.map((x) => x.name).join(', ')}` : 'No teammates', ok: mates.length > 0 },
+          ...(person.teamLead ? [{ label: 'Hand out work to the team', detail: 'As a sub-agent (Task) or with ask_teammate — can give tasks to everyone', ok: true }] : []),
+          { label: 'Claude in Chrome', detail: 'Your Chrome (closes the tabs it opened when done)', ok: chrome && isClaude },
+          { label: 'claude.ai connectors + plugins, skills, CLAUDE.md', detail: isClaude ? 'Everything in your account and the project is loaded' : 'Only for workers that run on Claude', ok: isClaude },
+          ...(isClaude && skills.length ? [{ label: 'Project skills', detail: skills.join(', '), ok: true }] : []),
         ],
         live: liveOf(states, p.id, person.agent),
-        // xəritədə redaktə üçün: faylın öz bölmələri (## başlıqlar), qadağalar ayrıca
+        // for editing in the Map: the file's own sections (## headings), limits separately
         edit: {
           description: md.fm.description ?? '',
           model: md.fm.model ?? 'inherit',
@@ -170,21 +170,21 @@ export function buildOrg({ projects, states = [] }) {
         },
       });
       edge(pid, nid, 'member', '');
-      if (lead && person !== lead) edge(`a:${p.id}:${lead.agent}`, nid, 'leads', 'iş paylayır');
+      if (lead && person !== lead) edge(`a:${p.id}:${lead.agent}`, nid, 'leads', 'hands out work');
       for (const m of mates) edge(nid, `a:${p.id}:${m.agent}`, 'ask', 'ask_teammate');
     }
   }
 
-  // office.json-da adı olan, amma qoşulmamış otaqlar (hələ layihəsi olmayan otaq)
+  // rooms named in office.json but not connected (a room with no project yet)
   for (const room of settings.rooms ?? []) {
     if (connected.has(room)) continue;
     const pid = `room:${room}`;
     nodes.push({
-      id: pid, kind: 'project', name: room, role: 'Qoşulmayıb', color: '#7b8494', disconnected: true,
-      summary: 'Otaq office.json-da var, amma layihə qoşulmayıb: işçisi yoxdur, Rəhbər bura tapşırıq göndərmir.',
+      id: pid, kind: 'project', name: room, role: 'Not connected', color: '#7b8494', disconnected: true,
+      summary: 'The room is in office.json, but no project is connected: it has no workers and the Boss sends it no tasks.',
       rules: [], limits: [], access: [],
     });
-    edge('rehber', pid, 'assign', 'qoşulmayıb');
+    edge('rehber', pid, 'assign', 'not connected');
   }
 
   return {

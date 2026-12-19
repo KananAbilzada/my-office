@@ -6,7 +6,7 @@ import type { Agent, AgentId, AgentProfile } from './types';
 export const PROFILES: Record<AgentId, AgentProfile> = Object.fromEntries(office().people.filter(inBuilding).map((p) => [p.key, {
   id: p.key,
   name: p.name,
-  role: p.role || (isLead(p) ? 'Rəhbər' : p.agent),
+  role: p.role || (isLead(p) ? 'Boss' : p.agent),
   color: p.color,
   bio: p.role,
 }]));

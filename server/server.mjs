@@ -1,14 +1,14 @@
-// Lokal ofis serveri. Bütün qoşulmuş layihələri eyni vaxtda izləyir.
-//   POST /event   ← hook.mjs (yalnız düzgün token ilə)
-//   GET  /events  → brauzer (SSE: canlı hadisələr)
-//   GET  /config  → bina (bütün layihələrin otaqları)
-//   GET  /*       → web/ qovluğu və three.js
+// Local office server. Watches all connected projects at the same time.
+//   POST /event   ← hook.mjs (only with the right token)
+//   GET  /events  → browser (SSE: live events)
+//   GET  /config  → building (rooms of all projects)
+//   GET  /*       → the web/ folder and three.js
 //
-// Təhlükəsizlik:
-//   - yalnız 127.0.0.1 ünvanında dinləyir (şəbəkədən əlçatan deyil)
-//   - CORS başlığı YOXDUR: başqa saytlar hadisələri oxuya bilmir
-//   - Host başlığı yoxlanılır: DNS rebinding hücumu işləmir
-//   - POST /event üçün token lazımdır
+// Security:
+//   - listens only on 127.0.0.1 (not reachable from the network)
+//   - NO CORS header: other sites cannot read the events
+//   - the Host header is checked: DNS rebinding attacks do not work
+//   - POST /event needs the token
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,11 +29,11 @@ import * as orgEdit from './orgedit.mjs';
 import { servePortal, applyFeedback } from './portal.mjs';
 
 const TOKEN = Buffer.from(ensureToken());
-// Ofis (premium-app → web-premium) və onun modelləri (scripts/synty/premium → assets/synty/premium).
-// Köhnə sadə ofis (/classic) 2026-11-29-da silindi.
+// The office (premium-app → web-premium) and its models (scripts/synty/premium → assets/synty/premium).
+// The old simple office (/classic) was removed on 2026-11-29.
 const PREMIUM_DIR = path.join(ROOT, 'web-premium');
-// Dizayn paketi: office.json → "design" (standart "demo"). /models/ → designs/<ad>/models/.
-// Paketdə model yoxdursa, səhnə sadə formalarla (demo dizayn) qurulur. Bax: docs/DESIGN.md
+// Design pack: office.json → "design" (default "demo"). /models/ → designs/<name>/models/.
+// If the pack has no models, the scene is built from simple shapes (demo design). See: docs/DESIGN.md
 const DESIGNS = path.join(ROOT, 'designs');
 const designName = () => (typeof officeSettings().design === 'string' && /^[\w-]{1,40}$/.test(officeSettings().design) ? officeSettings().design : 'demo');
 const designModels = () => path.join(DESIGNS, designName(), 'models');
@@ -45,7 +45,7 @@ function designInfo() {
   return { name: designName(), props: has('office_props.gltf'), anims: has('synty_anims.glb'), characters };
 }
 
-// ---------- layihələr və bina ----------
+// ---------- projects and building ----------
 // first run (or a deleted file): copy the starting rules and the Demo Studio from defaults/
 for (const f of ensureUserFiles()) console.log(`+ ${f} (from defaults/)`);
 let projects = loadProjects();
@@ -58,14 +58,14 @@ function scheduleReload() {
     projects = loadProjects();
     config = composeBuilding(projects);
     broadcast({ type: 'config', config });
-    console.log(`↻ Bina yeniləndi: ${projects.map((p) => p.id).join(', ') || '(layihə yoxdur)'}`);
+    console.log(`↻ Building updated: ${projects.map((p) => p.id).join(', ') || '(no projects)'}`);
   }, 300);
 }
 fs.mkdirSync(PROJECTS, { recursive: true });
 fs.watch(PROJECTS, { recursive: true }, scheduleReload);
 fs.watchFile(path.join(RUNTIME, 'links.json'), { interval: 1000 }, scheduleReload);
 
-// hadisə hansı layihəyə aiddir: cwd-ni ehtiva edən ən dərin layihə qovluğu
+// which project an event belongs to: the deepest project folder that contains cwd
 function projectOf(cwd) {
   if (typeof cwd !== 'string') return null;
   let best = null;
@@ -78,9 +78,9 @@ function projectOf(cwd) {
   return best;
 }
 
-// ---------- canlı hadisələr ----------
+// ---------- live events ----------
 const clients = new Set();
-// son hadisələr (Fəaliyyət lenti) diskdə saxlanılır ki, səhifə və ya server yenidən açılanda itməsin
+// recent events (the Activity feed) are kept on disk so they are not lost when the page or server reopens
 const EVENTS_FILE = path.join(RUNTIME, 'events.json');
 const recent = (() => { try { return JSON.parse(fs.readFileSync(EVENTS_FILE, 'utf8')); } catch { return []; } })();
 let eventsTimer;
@@ -97,74 +97,74 @@ function broadcast(msg) {
 
 const tasks = createTasks({
   onHook: (ev) => acceptEvent(ev, true),
-  // ofisin özü yaratdığı hadisələr (məs. dayandırılan işçinin sonu) tapşırıq tarixçəsinə də düşür
+  // events the office makes itself (e.g. the end of a stopped worker) also go into the task history
   broadcast: (msg) => { if (msg.type === 'event' && msg.ev.stopped) history.observe(msg.ev); broadcast(msg); },
   getProject: (id) => (id === OFFICE_ID ? officeProject() : projects.find((p) => p.id === id && !p.error)),
   storeFile: path.join(RUNTIME, 'tasks.json'),
-  // standart model və effort: office.json → "model", "effort" (hər tapşırıqda yenidən oxunur)
+  // default model and effort: office.json → "model", "effort" (read again on every task)
   defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome }; },
-  // işçinin öz modeli (agents/<agent>.md → model:; "inherit" → office.json-dakı model). Rəhbər: office.json → agentModels.main
+  // the worker's own model (agents/<agent>.md → model:; "inherit" → the model in office.json). Boss: office.json → agentModels.main
   modelFor: (c) => (c.project === OFFICE_ID ? officeAgentModel(officeSettings(), c.agent) : agentModel(c.project, c.agent, officeSettings().model)),
-  // uzun söhbət ~250k pəncərədə avtomatik sıxışdırılır (1M-ə qədər böyüməsin): office.json → "compactWindow"
+  // a long chat is compacted automatically at a ~250k window (so it does not grow to 1M): office.json → "compactWindow"
   compactWindow: () => officeSettings().compactWindow,
   sessionOptions: (c) => (c.project === OFFICE_ID ? rehberOptions({ projects, assign: handoff })
-    // layihə işçisi komanda yoldaşından (adətən lead-dən) nəsə istəyə bilər: ask_teammate
+    // a project worker can ask a teammate (usually the lead) for something: ask_teammate
     : c.agent !== 'main' ? workerOptions({ projects, from: { project: c.project, agent: c.agent, conv: c.id }, ask: handoff }) : {}),
-  // ask_teammate: işçinin cavabı soruşanın söhbətinə qayıdır
+  // ask_teammate: the worker's answer comes back to the asker's chat
   onReply: (r, { ok, stopped, text, from }) => {
     const name = r.toName ?? from.agent;
     const body = ok ? (text || '(no text in the reply)') : stopped ? 'The user stopped this request before it finished.' : 'The request ended with an error before it finished.';
-    // soruşanın söhbəti bu arada silinibsə, cavab itməsin: yeni söhbətə düşür
+    // if the asker's chat was deleted meanwhile, the answer is not lost: it goes to a new chat
     let conv = r.conv;
     try { tasks.convExists(r.project, r.agent, conv) || (conv = tasks.newConv(r.project, r.agent).conv); } catch {}
     tasks.start(r.project, r.agent,
       `💬 Reply from ${name} (${from.agent}) to your request "${r.title}":\n\n${body}`,
       undefined, [], conv,
-      `💬 ${name} cavab verdi: ${r.title}\n\n${ok ? body : stopped ? 'İstək dayandırıldı.' : 'İstək xəta ilə bitdi.'}`);
+      `💬 ${name} replied: ${r.title}\n\n${ok ? body : stopped ? 'The request was stopped.' : 'The request ended with an error.'}`);
   },
 });
 const history = createHistory({ broadcast, file: path.join(RUNTIME, 'history.json') });
-// launchd servisi yenidən başladanda (SIGTERM) son dəyişikliklər itməsin
+// so the latest changes are not lost when the launchd service restarts (SIGTERM)
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
-    try { tasks.flush(); history.flush(); } catch (e) { console.error(`✖ Yadda saxlanmadı: ${e.message}`); }
+    try { tasks.flush(); history.flush(); } catch (e) { console.error(`✖ Not saved: ${e.message}`); }
     process.exit(0);
   });
 }
-// ofis bağlananda arxa planda işləyən köməkçilər öldü: tarixçədə "İşləyir" kimi ilişib qalmasınlar
+// helpers running in the background died when the office closed: so they do not stay stuck as "Working" in the history
 for (const h of tasks.interruptedAtStart) {
   const id = toolUseIdOf(h.session, h.id);
-  if (id) history.update(id, { status: 'stopped', result: 'Ofis yenidən başladı — iş yarımçıq qaldı (saxlanılıb, davam etdirmək olar)', end: Date.now() }); // ölən proses onu "bitdi" kimi də bildirə bilər — əslində yarımçıq qalıb
+  if (id) history.update(id, { status: 'stopped', result: 'The office restarted — the work was left unfinished (it is saved, you can continue it)', end: Date.now() }); // the dying process may also report it as "done" — it was actually left unfinished
 }
 
-// tapşırıq yalnız layihədə olan işçiyə verilə bilər (Rəhbər "main" və ya project.json-dakı agent).
-// Ofisin Rəhbəri ("office") yalnız "main"-dir.
+// a task can only go to a worker in the project (the Boss "main" or an agent in project.json).
+// The office's Boss ("office") is only "main".
 function checkAgent(projectId, agent = 'main') {
   if (projectId === OFFICE_ID) {
-    if (agent !== 'main') throw new Error('Ofisdə yalnız Rəhbər var');
+    if (agent !== 'main') throw new Error('The office only has the Boss');
     return agent;
   }
   const p = projects.find((x) => x.id === projectId && !x.error);
-  if (!p) throw new Error('Layihə tapılmadı');
-  if (agent !== 'main' && !(p.people ?? []).some((x) => x.agent === agent)) throw new Error('Bu layihədə belə işçi yoxdur');
+  if (!p) throw new Error('Project not found');
+  if (agent !== 'main' && !(p.people ?? []).some((x) => x.agent === agent)) throw new Error('No such worker in this project');
   return agent;
 }
 
-// ---------- Rəhbərin tapşırıq vərəqi ----------
-// Rəhbər assign_task çağıranda işçinin sessiyası dərhal başlayır. İşçi komanda yoldaşından istəyəndə
-// (ask_teammate) soruşan vərəqi masaya aparır; çatanda səhifə /api/handoff/delivered göndərir.
-// Ofis açıq deyilsə, dərhal başlayır; səhifə cavab vermirsə, ən çox HANDOFF_WAIT gözləyir.
+// ---------- the Boss's task paper ----------
+// When the Boss calls assign_task, the worker's session starts at once. When a worker asks a teammate
+// (ask_teammate), the asker carries the paper to the desk; on arrival the page sends /api/handoff/delivered.
+// If the office is not open, it starts at once; if the page does not answer, it waits at most HANDOFF_WAIT.
 const HANDOFF_WAIT = 60_000;
 const handoffs = new Map(); // id → { id, project, agent, title, task, timer }
-// from: { project, agent, conv } — işçi komanda yoldaşından istəyir (ask_teammate): vərəqi soruşan özü aparır
+// from: { project, agent, conv } — a worker asks a teammate (ask_teammate): the asker carries the paper themselves
 function handoff({ project, agent, title, task, from }) {
-  if (typeof task !== 'string' || !task.trim()) throw new Error('Tapşırıq boşdur');
-  if (agent === 'main') throw new Error('Tapşırığı layihənin işçisinə verin, Rəhbərə yox');
+  if (typeof task !== 'string' || !task.trim()) throw new Error('The task is empty');
+  if (agent === 'main') throw new Error('Give the task to a project worker, not to the Boss');
   checkAgent(project, agent);
   if (from && (from.project !== project || from.agent === agent)) throw new Error('Only a teammate in your own team, not yourself');
   const p = projects.find((x) => x.id === project);
   const person = p.people.find((x) => x.agent === agent);
-  const h = { id: crypto.randomUUID(), project, agent, title: String(title || '').slice(0, 120) || 'Tapşırıq', task: task.trim(), ...(from ? { from } : {}) };
+  const h = { id: crypto.randomUUID(), project, agent, title: String(title || '').slice(0, 120) || 'Task', task: task.trim(), ...(from ? { from } : {}) };
   if (!clients.size || !from) deliver(h);
   else {
     handoffs.set(h.id, h);
@@ -184,8 +184,8 @@ function deliverId(id) {
 }
 function deliver(h) {
   broadcast({ type: 'handoff-done', id: h.id });
-  // Rəhbərin tapşırığı işçinin hazırkı söhbətinə qarışmır (o başqa işlə məşğul ola bilər): həmişə yeni söhbət açılır.
-  // Komanda yoldaşının istəyi isə: eyni söhbətindən gələn davam istəkləri əvvəlki söhbətə düşür (yeni tapşırıq deyil)
+  // The Boss's task does not mix into the worker's current chat (they may be busy with other work): a new chat always opens.
+  // A teammate's request, though: follow-ups from the same chat go into the earlier chat (not a new task)
   try {
     if (h.from) {
       const { conv, followUp, back } = tasks.teammateConv(h.project, h.agent, h.from);
@@ -201,15 +201,16 @@ function deliver(h) {
       tasks.start(h.project, h.agent, prompt, undefined, [], conv, `🙋 ${asker}: ${h.title}\n\n${h.task}`);
     } else {
       const { conv } = tasks.newConv(h.project, h.agent);
-      tasks.start(h.project, h.agent, `📄 Rəhbərdən tapşırıq: ${h.title}\n\n${h.task}`, undefined, [], conv);
+      // web/tasks.js (REHBER_PREFIXES) looks for exactly this prefix
+      tasks.start(h.project, h.agent, `📄 Task from the Boss: ${h.title}\n\n${h.task}`, undefined, [], conv);
     }
-  } catch (e) { console.error(`✖ Tapşırıq ${h.project}:${h.agent} işçisinə verilmədi: ${e.message}`); }
+  } catch (e) { console.error(`✖ Task was not given to worker ${h.project}:${h.agent}: ${e.message}`); }
 }
 
-// ---------- yoxlamalar ----------
+// ---------- checks ----------
 const ALLOWED_HOSTS = new Set([`${HOST}:${PORT}`, `localhost:${PORT}`]);
-// Tapşırıq API-si Claude-u işə salır, ona görə yalnız ofisin öz səhifəsindən gələn sorğuları qəbul edir:
-// başqa sayt bu başlığı CORS icazəsi olmadan göndərə bilmir, Origin də yoxlanılır.
+// The task API starts Claude, so it only accepts requests from the office's own page:
+// another site cannot send this header without CORS permission, and the Origin is checked too.
 const ORIGINS = new Set([`http://${HOST}:${PORT}`, `http://localhost:${PORT}`]);
 const uiRequestOk = (req) =>
   req.headers['x-office-ui'] === '1' &&
@@ -219,41 +220,41 @@ const uiRequestOk = (req) =>
 function readJson(req, limit = 32_000) {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', (c) => { body += c; if (body.length > limit) { reject(new Error('Çox böyük')); req.destroy(); } });
+    req.on('data', (c) => { body += c; if (body.length > limit) { reject(new Error('Too large')); req.destroy(); } });
     req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch (e) { reject(e); } });
   });
 }
-// Tapşırığa yapışdırılan şəkillər: { media_type, data (base64), thumb (kiçik data: URL, söhbətdə göstərmək üçün) }
+// Images pasted into a task: { media_type, data (base64), thumb (small data: URL, to show in the chat) }
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const MAX_IMAGES = 6;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Claude API-nin bir şəkil üçün limiti
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // the Claude API limit for one image
 function checkImages(list) {
   if (list == null) return [];
-  if (!Array.isArray(list) || list.length > MAX_IMAGES) throw new Error(`Ən çox ${MAX_IMAGES} şəkil göndərmək olar`);
+  if (!Array.isArray(list) || list.length > MAX_IMAGES) throw new Error(`You can send at most ${MAX_IMAGES} images`);
   return list.map((img) => {
     const { media_type, data, thumb } = img ?? {};
-    if (!IMAGE_TYPES.has(media_type)) throw new Error('Yalnız PNG, JPEG, GIF və WebP şəkilləri olar');
-    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Şəkil zədələnib');
-    if (data.length * 0.75 > MAX_IMAGE_BYTES) throw new Error('Şəkil çox böyükdür (ən çox 5 MB)');
+    if (!IMAGE_TYPES.has(media_type)) throw new Error('Only PNG, JPEG, GIF and WebP images are allowed');
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('The image is damaged');
+    if (data.length * 0.75 > MAX_IMAGE_BYTES) throw new Error('The image is too large (at most 5 MB)');
     const okThumb = typeof thumb === 'string' && thumb.length < 60_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(thumb);
     return { media_type, data, thumb: okThumb ? thumb : null };
   });
 }
-// Tapşırığa əlavə olunan digər fayllar (PDF, mətn, arxiv...): { name, data (base64) }.
-// Layihənin .claude/uploads/ qovluğuna yazılır (agentin işçi qovluğunun içi: icazə sorğusu olmadan Read ilə açır),
-// yolu mesaja əlavə olunur. PDF həm də sənəd bloku kimi gedir: aləti olmayan söhbətlər (Rəhbər, köməkçi) də oxuyur.
+// Other files attached to a task (PDF, text, archive...): { name, data (base64) }.
+// Written to the project's .claude/uploads/ folder (inside the agent's working folder: it opens them with Read without a permission prompt),
+// and the path is added to the message. A PDF also goes as a document block: chats with no tools (Boss, helper) can read it too.
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 function checkFiles(list) {
   if (list == null) return [];
-  if (!Array.isArray(list) || list.length > MAX_FILES) throw new Error(`Ən çox ${MAX_FILES} fayl göndərmək olar`);
+  if (!Array.isArray(list) || list.length > MAX_FILES) throw new Error(`You can send at most ${MAX_FILES} files`);
   return list.map((f) => {
     const { name, data } = f ?? {};
     const base = typeof name === 'string' ? path.basename(name).replace(/[\u0000-\u001f/\\:]/g, '_').slice(0, 120) : '';
-    if (!base || base === '.' || base === '..') throw new Error('Faylın adı yoxdur');
-    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw new Error(`${base}: fayl zədələnib`);
+    if (!base || base === '.' || base === '..') throw new Error('The file has no name');
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw new Error(`${base}: the file is damaged`);
     const buf = Buffer.from(data, 'base64');
-    if (buf.length > MAX_FILE_BYTES) throw new Error(`${base}: fayl çox böyükdür (ən çox 15 MB)`);
+    if (buf.length > MAX_FILE_BYTES) throw new Error(`${base}: the file is too large (at most 15 MB)`);
     return { name: base, buf };
   });
 }
@@ -274,40 +275,40 @@ function saveUploads(projectId, files) {
     fs.writeFileSync(file, f.buf);
     const pdf = /\.pdf$/i.test(name) && f.buf.subarray(0, 5).toString('latin1') === '%PDF-';
     if (pdf) docs.push({ media_type: 'application/pdf', data: f.buf.toString('base64'), thumb: null, name });
-    lines.push(`- ${file} (${sizeText(f.buf.length)})${pdf ? ' — PDF, məzmunu bu mesajda da var' : ''}`);
+    lines.push(`- ${file} (${sizeText(f.buf.length)})${pdf ? ' — PDF, its content is also in this message' : ''}`);
   }
   return {
-    note: `[İstifadəçi fayl əlavə etdi, diskdə saxlanıb — lazım olanda Read ilə aç:\n${lines.join('\n')}]`,
+    note: `[The user attached files, saved on disk — open them with Read when needed:\n${lines.join('\n')}]`,
     docs,
     names: files.map((f) => f.name).join(' · '),
   };
 }
-// söhbət id-si: yalnız qısa, sadə simvollar (yoxdursa — işçinin son söhbəti)
+// chat id: only short, simple characters (if missing — the worker's last chat)
 const convId = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : undefined);
-// "+ Layihə": layihənin qovluğu. Mac-də qovluq seçmə pəncərəsi açılır (brauzer tam yolu vermir)
+// "+ Project": the project's folder. On a Mac a folder picker opens (the browser does not give the full path)
 function pickFolder() {
   if (process.platform !== 'darwin') return Promise.resolve({ unsupported: true });
-  return new Promise((resolve) => execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Layihənin qovluğunu seçin")'], { timeout: 600_000 },
-    (err, out) => resolve(err ? (/-128/.test(String(err.message)) ? { cancelled: true } : { error: 'Qovluq seçilmədi' }) : { path: String(out).trim().replace(/\/+$/, '') || '/' })));
+  return new Promise((resolve) => execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Choose the project folder")'], { timeout: 600_000 },
+    (err, out) => resolve(err ? (/-128/.test(String(err.message)) ? { cancelled: true } : { error: 'No folder chosen' }) : { path: String(out).trim().replace(/\/+$/, '') || '/' })));
 }
 const folderOf = (f) => path.resolve(String(f).trim().replace(/^~(?=\/|$)/, os.homedir()));
-// qovluğu ofisə qoşur: npm run connect ilə eyni (hook-lar və agentlər qısayolu)
+// connects a folder to the office: same as npm run connect (hooks and the agents shortcut)
 const connectFolder = (id, folder, room) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'scripts', 'connect.mjs'), id, folder, '--room', room], { cwd: ROOT, timeout: 60_000 },
   (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).replace(/^✖\s*/, '').trim())) : resolve())));
 
 const json = (res, code, data) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(data));
 
 async function handleApi(req, res, pathname) {
-  if (req.method !== 'POST' || !uiRequestOk(req)) return json(res, 403, { error: 'İcazə yoxdur' });
+  if (req.method !== 'POST' || !uiRequestOk(req)) return json(res, 403, { error: 'Not allowed' });
   try {
-    // tapşırığa şəkil əlavə oluna bilər (base64), ona görə yalnız burada limit böyükdür
+    // a task can carry images (base64), so the limit is larger only here
     const b = await readJson(req, pathname === '/api/task' ? 60_000_000 : pathname.startsWith('/api/org/') ? 400_000 : 32_000);
     switch (pathname) {
       case '/api/task': {
         const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
         const images = checkImages(b.images);
         const files = checkFiles(b.files);
-        if (!prompt && !images.length && !files.length) return json(res, 400, { error: 'Tapşırıq boşdur' });
+        if (!prompt && !images.length && !files.length) return json(res, 400, { error: 'The task is empty' });
         const agent = checkAgent(b.project, b.agent);
         const up = saveUploads(b.project, files);
         const withFiles = [prompt, up.note].filter(Boolean).join('\n\n');
@@ -324,12 +325,12 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true });
       case '/api/stop-helper':
         return json(res, 200, { ok: await tasks.stopHelper(b.project, b.agent, convId(b.conv), String(b.task ?? '')) });
-      // ofis xəritəsi: kim kimə tabedir, qaydalar, access, canlı vəziyyət (hər dəfə fayllardan qurulur)
+      // office Map: who reports to whom, rules, access, live state (built from the files every time)
       case '/api/org':
-        // redaktədən dərhal sonra da təzə olsun (fayl izləyicisi binanı bir az sonra yeniləyir)
+        // so it is fresh right after an edit too (the file watcher updates the building a bit later)
         if (b.fresh) projects = loadProjects();
         return json(res, 200, buildOrg({ projects, states: tasks.snapshot().states }));
-      // xəritədən redaktə: fayllara yazılır (server/orgedit.mjs), bina projects/ izləyicisi ilə özü yenilənir
+      // editing from the Map: written to files (server/orgedit.mjs), the building updates itself via the projects/ watcher
       case '/api/org/agent':
         orgEdit.updateAgent(String(b.project), String(b.agent), b.patch ?? {});
         return json(res, 200, { ok: true });
@@ -340,11 +341,11 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true });
       case '/api/org/folder/pick':
         return json(res, 200, await pickFolder());
-      // folder: "new" → workspace/<id> (yeni boş qovluq), və ya kompüterdəki mövcud qovluq; yoxdursa otaq qovluqsuz yaranır
+      // folder: "new" → workspace/<id> (a new empty folder), or an existing folder on the computer; if missing, the room is made with no folder
       case '/api/org/project/add': {
         const existing = typeof b.folder === 'string' && b.folder && b.folder !== 'new' ? folderOf(b.folder) : null;
-        if (existing && !fs.statSync(existing, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `Qovluq tapılmadı: ${existing}` });
-        if (existing && (`${ROOT}${path.sep}`.startsWith(`${existing}${path.sep}`) || existing.startsWith(`${PROJECTS}${path.sep}`) || existing === os.homedir() || existing === path.parse(existing).root)) return json(res, 400, { error: 'Bu qovluq layihə ola bilməz: layihənin öz qovluğunu seçin' });
+        if (existing && !fs.statSync(existing, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `Folder not found: ${existing}` });
+        if (existing && (`${ROOT}${path.sep}`.startsWith(`${existing}${path.sep}`) || existing.startsWith(`${PROJECTS}${path.sep}`) || existing === os.homedir() || existing === path.parse(existing).root)) return json(res, 400, { error: 'This folder cannot be a project: choose the project\'s own folder' });
         const r = orgEdit.addProject({ id: b.id, room: b.room });
         const folder = existing ?? (b.folder === 'new' ? path.join(WORKSPACE, r.id) : null);
         if (folder) {
@@ -363,10 +364,10 @@ async function handleApi(req, res, pathname) {
       case '/api/org/office':
         orgEdit.updateOffice(b.patch ?? {});
         return json(res, 200, { ok: true });
-      // layihə portalındakı rəylər: əvvəl fayla yazılır, sonra işçiyə deyilir (işçi alınmasa da, rəylər itmir)
+      // feedback from the project portal: written to the file first, then the worker is told (even if telling the worker fails, the feedback is not lost)
       case '/api/portal/apply': {
         const p = projects.find((x) => x.id === b.project && !x.error);
-        if (!p) return json(res, 404, { error: 'Layihə tapılmadı' });
+        if (!p) return json(res, 404, { error: 'Project not found' });
         const { feedback, text } = applyFeedback(p, b.changes);
         try {
           const agent = checkAgent(p.id, p.portal.agent);
@@ -378,7 +379,7 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
         return json(res, 200, { ok: true, ...(await tasks.setFast(b.project, checkAgent(b.project, b.agent), convId(b.conv), !!b.on)) });
-      // AI siyahısı: Claude modelləri paneldədir, ChatGPT və Gemini modellərini öz mühərrikləri verir (quraşdırılıb və daxil olunubsa)
+      // AI list: Claude models are in the panel, ChatGPT and Gemini models come from their own engines (if installed and signed in)
       case '/api/ai': {
         const ais = await Promise.all(OTHER_AIS.map(async (a) => {
           const installed = a.provider.installed();
@@ -388,38 +389,38 @@ async function handleApi(req, res, pathname) {
         }));
         return json(res, 200, { ais: ais.map(({ models, ...a }) => a), models: ais.flatMap((a) => a.models) });
       }
-      // hələ söhbəti olmayan işçi hansı AI ilə başlayacaq
+      // which AI a worker with no chat yet will start with
       case '/api/ai/own': {
         const office = officeSettings().model;
         const agent = checkAgent(b.project, b.agent);
         const model = (b.project === OFFICE_ID ? officeAgentModel(officeSettings(), agent) : agentModel(b.project, agent, office)) ?? office ?? null;
         return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
       }
-      // istifadəçi “＋ ChatGPT qoş” / “＋ Gemini qoş” basdı: mühərrik quraşdırılır və giriş brauzerdə açılır
+      // the user clicked “＋ Add ChatGPT” / “＋ Add Gemini”: the engine is installed and sign-in opens in the browser
       case '/api/ai/connect': {
         const a = otherAi(b.id ?? 'chatgpt');
-        if (!a) return json(res, 400, { error: 'naməlum AI' });
+        if (!a) return json(res, 400, { error: 'Unknown AI' });
         return json(res, 200, { installed: true, ...(await a.provider.login()) });
       }
-      // AI hesabları paneli: hansı AI hansı hesabla (yerli fayl, token getmir)
+      // AI accounts panel: which AI uses which account (local file, no token is sent)
       case '/api/ai/accounts':
         return json(res, 200, { accounts: await accounts() });
-      // "Daxil ol / Hesabı dəyiş": Terminal-da giriş açılır (macOS); başqa sistemdə əmr qaytarılır
+      // "Sign in / Switch account": sign-in opens in Terminal (macOS); on other systems the command is returned
       case '/api/ai/login':
-        if (b.id !== 'claude' && !otherAi(b.id)) return json(res, 400, { error: 'naməlum AI' });
+        if (b.id !== 'claude' && !otherAi(b.id)) return json(res, 400, { error: 'Unknown AI' });
         return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
       case '/api/conv/delete':
         tasks.removeConv(b.project, b.agent, convId(b.conv));
         return json(res, 200, { ok: true });
-      // söhbətdə əvvəlki mesaja qayıtmaq (Claude Code-dakı "rewind" kimi): əvvəl nəyin dəyişəcəyini göstəririk
-      // sub-agent kimi ötürülmüş tapşırığın söhbəti (işçinin öz söhbəti olmayanda paneldə göstərilir)
+      // going back to an earlier message in a chat (like "rewind" in Claude Code): first we show what will change
+      // the chat of a task handed off as a sub-agent (shown in the panel when the worker has no chat of its own)
       case '/api/task-log': {
         const item = history.get(String(b.id ?? ''));
-        if (!item || item.source === 'user') return json(res, 404, { error: 'Tapşırıq tapılmadı' });
+        if (!item || item.source === 'user') return json(res, 404, { error: 'Task not found' });
         const log = readAgentLog(item.id, item.session);
-        // model: transkriptdə yazılan (dəqiq); hələ yoxdursa — agentin öz "model:" sahəsi, yoxsa ötürənin sessiyası (miras)
+        // model: the one written in the transcript (exact); if not there yet — the agent's own "model:" field, else the delegator's session (inherited)
         let model = log.model, guess = false;
         if (!model) {
           guess = true;
@@ -430,7 +431,7 @@ async function handleApi(req, res, pathname) {
           } catch {}
           model = (own && own !== 'inherit' ? own : null) ?? tasks.modelOfSession(item.session) ?? officeSettings().model ?? null;
         }
-        // paneldən bu işçiyə yazdığınız mesajlar: transkriptdə tapılanlar "Siz" kimi görünür, hələ çatmayanlar gözləyir
+        // messages you wrote to this worker from the panel: those found in the transcript show as "You", those not delivered yet wait
         const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
         const pending = [];
         for (const r of item.relays ?? []) {
@@ -440,47 +441,47 @@ async function handleApi(req, res, pathname) {
         }
         return json(res, 200, { ok: true, ...log, pending, model, modelGuess: guess, effort: officeSettings().effort ?? null });
       }
-      // ötürülmüş tapşırığın söhbətinə yazmaq (Claude-dakı kimi): mesaj tapşırığı verənin söhbətinə gedir,
-      // o, işçini SendMessage ilə həmin söhbətdə qaldığı yerdən davam etdirir
-      // köhnə söhbəti (Tapşırıqlardakı kart) yenidən açmaq: ofisdə nişanı yoxdursa (terminaldan verilib, silinib,
-      // geri qayıdanda fork olunub) — sessiyanın surəti yeni nişan kimi açılır və Claude onu qaldığı yerdən davam edir
+      // writing into a delegated task's chat (as in Claude): the message goes to the chat of whoever gave the task,
+      // and they continue the worker with SendMessage from where it stopped in that chat
+      // reopening an old chat (a card in Tasks): if it has no tab in the office (given from the terminal, deleted,
+      // forked on rewind) — a copy of the session opens as a new tab and Claude continues it from where it stopped
       case '/api/session/open': {
         const agent = checkAgent(b.project, b.agent);
         const session = String(b.session ?? '');
-        if (!/^[\w-]{8,}$/.test(session)) return json(res, 400, { error: 'Sessiya id-si yanlışdır' });
+        if (!/^[\w-]{8,}$/.test(session)) return json(res, 400, { error: 'Invalid session id' });
         const existing = tasks.convForSession(b.project, agent, session);
         if (existing) return json(res, 200, { ok: true, conv: existing });
         const log = readSessionChat(session);
-        if (!log.found) return json(res, 409, { error: 'Bu söhbətin Claude transkripti diskdə tapılmadı (silinib) — davam etmək üçün yeni söhbət açın.' });
+        if (!log.found) return json(res, 409, { error: 'This chat\'s Claude transcript was not found on disk (deleted) — open a new chat to continue.' });
         const sessionId = crypto.randomUUID();
-        if (!copySession(session, sessionId)) return json(res, 409, { error: 'Söhbəti köçürmək alınmadı' });
-        const chat = [...log.messages, { role: 'note', text: '↺ Köhnə söhbət yenidən açıldı — yazdığınız mesajla qaldığı yerdən davam edir', t: Date.now() }];
+        if (!copySession(session, sessionId)) return json(res, 409, { error: 'Could not copy the chat' });
+        const chat = [...log.messages, { role: 'note', text: '↺ Old chat reopened — your message continues it from where it stopped', t: Date.now() }];
         const title = typeof b.title === 'string' ? b.title : log.messages.find((m) => m.role === 'user')?.text;
         return json(res, 200, { ok: true, ...tasks.adoptTask(b.project, agent, { fromSession: session, title, sessionId, chat }) });
       }
-      // ötürülmüş (bitmiş) tapşırığı işçinin öz söhbəti kimi açmaq: ayrıca nişan, yazanda işçi birbaşa davam edir
+      // opening a delegated (finished) task as the worker's own chat: a separate tab, when you write the worker continues directly
       case '/api/task-log/open': {
         const item = history.get(String(b.id ?? ''));
-        if (!item || item.source === 'user') return json(res, 404, { error: 'Tapşırıq tapılmadı' });
+        if (!item || item.source === 'user') return json(res, 404, { error: 'Task not found' });
         const existing = tasks.convForTask(item.id);
         if (existing) return json(res, 200, { ok: true, project: item.project, agent: item.agent, conv: existing });
-        if (item.status === 'running') return json(res, 409, { error: 'Tapşırıq hələ işləyir — bitəndən sonra ayrıca söhbət kimi açmaq olar.' });
+        if (item.status === 'running') return json(res, 409, { error: 'The task is still running — you can open it as its own chat once it finishes.' });
         const log = readAgentLog(item.id, item.session);
         const sessionId = crypto.randomUUID();
         if (!log.found || !forkAgentTranscript(item.id, item.session, sessionId)) {
-          return json(res, 409, { error: 'Bu tapşırığın söhbəti (Claude-un transkripti) tapılmadı — davam etmək üçün işçiyə yeni söhbətdə yazın.' });
+          return json(res, 409, { error: 'This task\'s chat (Claude\'s transcript) was not found — write to the worker in a new chat to continue.' });
         }
         const people = projects.find((x) => x.id === item.project)?.people ?? [];
-        const giver = item.source === 'main' ? 'Rəhbər' : (people.find((x) => x.agent === item.source)?.name ?? item.source);
+        const giver = item.source === 'main' ? 'the Boss' : (people.find((x) => x.agent === item.source)?.name ?? item.source);
         const name = people.find((x) => x.agent === item.agent)?.name ?? item.agent;
         let first = true;
         const chat = [];
         for (const m of log.messages) {
-          if (m.role === 'tools') continue; // adi söhbətdə alət addımları göstərilmir
-          if (m.role === 'user' && first) { chat.push({ role: 'user', text: `📋 ${giver}-dən tapşırıq: ${m.text}`, t: m.t }); first = false; continue; }
+          if (m.role === 'tools') continue; // tool steps are not shown in a normal chat
+          if (m.role === 'user' && first) { chat.push({ role: 'user', text: `📋 Task from ${giver}: ${m.text}`, t: m.t }); first = false; continue; }
           chat.push({ role: m.role, text: m.text, t: m.t ?? item.t });
         }
-        chat.push({ role: 'note', text: `📋 ${giver}-in tapşırığı ayrıca söhbət kimi açıldı — yazdığınız mesaj birbaşa ${name}-ə gedir`, t: Date.now() });
+        chat.push({ role: 'note', text: `📋 Task from ${giver} opened as its own chat — your messages go straight to ${name}`, t: Date.now() });
         const note = `[Office note: this conversation started as a task that ${giver} delegated to you — you ran it as ${giver}'s sub-agent and your final report went to ${giver}. The user has now opened it in your own panel and continues it directly with you: reply to the user, not to ${giver}. Everything above is your own earlier work on it.]`;
         const r = tasks.adoptTask(item.project, item.agent, { taskId: item.id, title: item.title, sessionId, chat, note });
         return json(res, 200, { ok: true, project: item.project, agent: item.agent, ...r });
@@ -488,14 +489,14 @@ async function handleApi(req, res, pathname) {
       case '/api/task-log/send': {
         const item = history.get(String(b.id ?? ''));
         const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
-        if (!item || item.source === 'user') return json(res, 404, { error: 'Tapşırıq tapılmadı' });
-        if (!prompt) return json(res, 400, { error: 'Mesaj boşdur' });
+        if (!item || item.source === 'user') return json(res, 404, { error: 'Task not found' });
+        if (!prompt) return json(res, 400, { error: 'The message is empty' });
         const owner = tasks.ownerOf(item.id);
-        if (!owner) return json(res, 409, { error: 'Bu tapşırığı verən söhbət ofisdə tapılmadı (silinib) — işçiyə yeni söhbətdə yazın.' });
+        if (!owner) return json(res, 409, { error: 'The chat that gave this task was not found in the office (deleted) — write to the worker in a new chat.' });
         const p = projects.find((x) => x.id === item.project);
         const name = p?.people?.find((x) => x.agent === item.agent)?.name ?? item.agent;
-        // Sub-agent ötürənin sessiyasında yaşayır: ona yalnız ötürənin SendMessage-i çatır. Ötürən sadəcə poçtalyondur —
-        // mesaj işçiyə yazılıb, cavabı işçi öz panelində verir; ötürən özü cavab vermir, şərh yazmır.
+        // The sub-agent lives in the delegator's session: only the delegator's SendMessage reaches it. The delegator is just a mail carrier —
+        // the message is written to the worker, the worker answers in its own panel; the delegator does not answer or comment itself.
         const wrapped = `[Office relay — not addressed to you. The user is writing directly to ${name} from ${name}'s own panel, inside the task "${item.title}". Your only job: pass the message below to ${name} word for word with SendMessage (to: '${owner.agentId}') — do not start a new agent. Do NOT answer it, summarize it, or comment on it yourself; ${name} answers the user directly in their own panel. After sending, if you were in the middle of something, simply carry on with it; otherwise end your turn with no text. When ${name} finishes this, do not report it to the user unless it changes your own work.]\n\n${prompt}`;
         const r = tasks.start(owner.project, owner.agent, wrapped, undefined, [], owner.conv, prompt, { relay: name, relayAgent: item.agent });
         history.update(item.id, { status: 'running', end: undefined, result: undefined, relays: [...(item.relays ?? []), { text: prompt, t: Date.now() }].slice(-50) });
@@ -508,7 +509,7 @@ async function handleApi(req, res, pathname) {
           code: !!b.code, conversation: !!b.conversation,
         })) });
       default:
-        return json(res, 404, { error: 'Tapılmadı' });
+        return json(res, 404, { error: 'Not found' });
     }
   } catch (e) {
     return json(res, 400, { error: e.message });
@@ -519,7 +520,7 @@ const tokenOk = (req) => {
   return got.length === TOKEN.length && crypto.timingSafeEqual(got, TOKEN);
 };
 
-// ---------- statik fayllar ----------
+// ---------- static files ----------
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.svg': 'image/svg+xml',
@@ -528,7 +529,7 @@ function serveFile(res, baseDir, rel) {
   const file = path.normalize(path.join(baseDir, rel));
   if (!file.startsWith(baseDir + path.sep)) return void res.writeHead(403).end();
   fs.stat(file, (err, st) => {
-    if (err || !st.isFile()) return void res.writeHead(404).end('Tapılmadı');
+    if (err || !st.isFile()) return void res.writeHead(404).end('Not found');
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
       'cache-control': 'no-cache',
@@ -538,22 +539,22 @@ function serveFile(res, baseDir, rel) {
   });
 }
 
-// sessiya hadisəsi (Claude hook-u və ya başqa provayder): işçiyə bağlanır, tarixçəyə və ofisə gedir.
-// Yalnız ofisin öz söhbətləri: layihə qovluğunda terminalda və ya Claude app-da açılmış Claude Code sessiyası
-// ofisə düşmür (ChatGPT və Gemini-nin öz proqramlarındakı söhbətlər də düşmür; hamısı eyni qaydada).
+// session event (a Claude hook or another provider): tied to a worker, goes to the history and the office.
+// Only the office's own chats: a Claude Code session opened in the project folder in a terminal or the Claude app
+// does not show up in the office (nor do chats in ChatGPT's and Gemini's own apps; all follow the same rule).
 function acceptEvent(ev, fromOffice = false) {
   const project = ev && typeof ev.hook === 'string' ? projectOf(ev.cwd) : null;
-  // ofisin söhbəti: sessiya ofisdə tanınır (Claude), ya da hadisəni ofisin özü işə saldığı AI göndərib
+  // an office chat: the session is known to the office (Claude), or the event was sent by an AI the office itself started
   const direct = project ? tasks.agentForSession(ev.session_id) ?? (fromOffice ? ev.agent_type ?? 'main' : null) : null;
   if (project && direct) {
     ev.project = project.id;
-    // ofisdən birbaşa agentə verilmiş sessiyanın hadisələri həmin agentə aiddir
+    // events of a session given directly to an agent from the office belong to that agent
     const owner = direct !== 'main' ? direct : null;
-    // sessiyanın sahibi: işçinin köməkçi sub-agenti (web-fetch, Explore...) layihədə yoxdursa,
-    // onun işi Rəhbərə yox, bu işçiyə yazılır
+    // the session's owner: if the worker's helper sub-agent (web-fetch, Explore...) is not in the project,
+    // its work is credited to this worker, not to the Boss
     if (owner) ev.owner = owner;
     if (owner && !ev.agent_type) ev.agent_type = owner;
-    // işçinin başqa söhbəti hələ işləyir: bu söhbətin bitməsi onu "Idle" etməməlidir
+    // the worker's other chat is still running: this chat ending must not make it "Idle"
     if (ev.hook === 'Stop' && tasks.busyElsewhere(ev.session_id)) ev.busy = true;
     ev.t = Date.now();
     tasks.observe(ev);
@@ -566,7 +567,7 @@ function acceptEvent(ev, fromOffice = false) {
 }
 
 const server = http.createServer((req, res) => {
-  if (!ALLOWED_HOSTS.has(req.headers.host)) return void res.writeHead(421).end('Yanlış host');
+  if (!ALLOWED_HOSTS.has(req.headers.host)) return void res.writeHead(421).end('Wrong host');
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (req.method === 'POST' && url.pathname === '/event') {
@@ -582,7 +583,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ofis alətləri Claude-dan başqa AI-lar üçün (MCP over HTTP): hər söhbətin öz gizli ünvanı var (providers/officemcp.mjs)
+  // office tools for AIs other than Claude (MCP over HTTP): each chat has its own secret address (providers/officemcp.mjs)
   if (url.pathname.startsWith('/mcp/ai/')) {
     if (req.method !== 'POST') return void res.writeHead(405).end();
     readJson(req, 200_000).then(async (m) => {
@@ -611,7 +612,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/') {
     if (!fs.existsSync(path.join(PREMIUM_DIR, 'index.html'))) {
-      return void res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('Ofis hələ qurulmayıb: cd premium-app && npm run build');
+      return void res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('The office is not built yet: cd premium-app && npm run build');
     }
     return serveFile(res, PREMIUM_DIR, 'index.html');
   }
@@ -622,12 +623,12 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') console.error(`✖ ${PORT} portu məşğuldur. Başqa port: MY_OFFICE_PORT=4801 npm start`);
+  if (e.code === 'EADDRINUSE') console.error(`✖ Port ${PORT} is busy. Another port: MY_OFFICE_PORT=4801 npm start`);
   else console.error('✖', e.message);
   process.exit(1);
 });
 server.listen(PORT, HOST, () => {
-  console.log(`✓ Ofis açıqdır: http://${HOST}:${PORT}`);
+  console.log(`✓ The office is open: http://${HOST}:${PORT}`);
   for (const p of projects) console.log(p.error ? `  ⚠ ${p.error}` : `  • ${p.room ?? p.id}  (${p.id})  →  ${p.path}`);
-  if (!projects.length) console.log('  Hələ layihə yoxdur. Qoşmaq üçün: npm run connect -- <ad> /yol/layihe --room "Otaq adı"');
+  if (!projects.length) console.log('  No projects yet. To connect one: npm run connect -- <name> /path/to/project --room "Room name"');
 });

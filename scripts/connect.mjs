@@ -1,13 +1,13 @@
-// Layihəni ofisə qoşur. Agentlər və ofis planı My Office/projects/<ad>/ qovluğunda saxlanılır.
+// Connects a project to the office. Agents and the office plan live in My Office/projects/<name>/.
 //
-//   npm run connect -- <ad> /yol/layihe --room "Studio"   qoşur (yeni kompüterdə də eyni əmr)
-//   npm run connect -- <ad> --room "Yeni ad"                 otağın adını dəyişir
-//   npm run connect -- <ad> --off                            ayırır (My Office-dakı fayllar qalır)
+//   npm run connect -- <name> /path/project --room "Studio"   connects (same command on a new computer)
+//   npm run connect -- <name> --room "New name"                renames the room
+//   npm run connect -- <name> --off                            disconnects (files in My Office stay)
 //
-// Layihə qovluğunda yalnız iki şey yaranır, ikisi də --off ilə silinir:
-//   .claude/agents               → My Office/projects/<ad>/agents qovluğuna qısayol
-//   .claude/settings.local.json  → hook qeydləri (bu fayl şəxsidir, git-ə düşmür)
-// My Office silinsə belə, hook-lar səssizcə heç nə etmir və Claude-a mane olmur.
+// Only two things are created in the project folder, and --off removes both:
+//   .claude/agents               → shortcut to the My Office/projects/<name>/agents folder
+//   .claude/settings.local.json  → hook entries (this file is personal and stays out of git)
+// Even if My Office is deleted, the hooks silently do nothing and never get in Claude's way.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, agentsDir, projectFile, projectDir, readLinks, writeLinks, PORT } from '../server/lib.mjs';
@@ -22,33 +22,33 @@ const [name, target] = args.filter((a) => !a.startsWith('--'));
 
 const fail = (msg) => { console.error(`✖ ${msg}`); process.exit(1); };
 if (!name || !/^[a-z0-9][a-z0-9_-]*$/i.test(name)) {
-  fail('İstifadə: npm run connect -- <ad> /yol/layihe   (ad: hərf, rəqəm, - və _)');
+  fail('Usage: npm run connect -- <name> /path/project   (name: letters, digits, - and _)');
 }
-if (name === 'office') fail('"office" adı ofis Rəhbərinin söhbəti üçün saxlanılıb, başqa ad seçin.');
+if (name === 'office') fail('The name "office" is reserved for the Boss\'s chat. Pick another name.');
 
 const links = readLinks();
 const PROJECT = path.resolve(target ?? links[name] ?? '');
-if (!target && !links[name]) fail(`"${name}" üçün layihə qovluğu göstərilməyib.`);
-if (!fs.existsSync(PROJECT) || !fs.statSync(PROJECT).isDirectory()) fail(`Qovluq tapılmadı: ${PROJECT}`);
+if (!target && !links[name]) fail(`No project folder given for "${name}".`);
+if (!fs.existsSync(PROJECT) || !fs.statSync(PROJECT).isDirectory()) fail(`Folder not found: ${PROJECT}`);
 
 const CLAUDE_DIR = path.join(PROJECT, '.claude');
 const SETTINGS = path.join(CLAUDE_DIR, 'settings.local.json');
 const LINK = path.join(CLAUDE_DIR, 'agents');
 const OUR_AGENTS = agentsDir(name);
 const HOOK = path.join(ROOT, 'server', 'hook.mjs');
-// "|| true": My Office silinsə və ya köçsə, hook xəta vermədən heç nə etmir
+// "|| true": if My Office is deleted or moved, the hook does nothing and raises no error
 const COMMAND = `node "${HOOK}" 2>/dev/null || true`;
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop'];
 const isOurs = (h) => typeof h?.command === 'string' && h.command.includes('server/hook.mjs') && h.command.includes(ROOT);
 
-// ---------- hook-lar ----------
-// file: .claude/settings.local.json; bizim hook-ları silir və (enable olsa) yenidən əlavə edir
+// ---------- hooks ----------
+// file: .claude/settings.local.json; removes our hooks and (if enable) adds them again
 function hookSettings(file, enable) {
   let s;
   try {
     s = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   } catch (e) {
-    fail(`${file} oxunmadı (JSON səhvi): ${e.message}`);
+    fail(`Could not read ${file} (JSON error): ${e.message}`);
   }
   s.hooks ??= {};
   for (const ev of Object.keys(s.hooks)) {
@@ -63,8 +63,8 @@ function hookSettings(file, enable) {
 }
 const settings = hookSettings(SETTINGS, !off);
 
-// İşçinin öz qovluğu ("dir", məs. "Frontend"): Claude həmin qovluqda açılanda
-// ana qovluğun .claude ayarını oxumur, ona görə hook-lar ora da yazılır.
+// A worker's own folder ("dir", e.g. "Frontend"): when Claude opens in that folder
+// it does not read the parent folder's .claude settings, so the hooks are written there too.
 const PJ = projectFile(name);
 const readProject = () => (fs.existsSync(PJ) ? JSON.parse(fs.readFileSync(PJ, 'utf8')) : null);
 function workerDirs(proj) {
@@ -73,8 +73,8 @@ function workerDirs(proj) {
     if (typeof p.dir !== 'string' || !p.dir) continue;
     const d = path.resolve(PROJECT, p.dir);
     const rel = path.relative(PROJECT, d);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) { console.log(`  ⚠ ${p.agent}: "dir" layihə qovluğunun içində olmalıdır, ötürüldü`); continue; }
-    if (!fs.existsSync(d)) { console.log(`  ⚠ ${p.agent}: qovluq tapılmadı (${d}), ötürüldü`); continue; }
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) { console.log(`  ⚠ ${p.agent}: "dir" must be inside the project folder, skipped`); continue; }
+    if (!fs.existsSync(d)) { console.log(`  ⚠ ${p.agent}: folder not found (${d}), skipped`); continue; }
     out.push(d);
   }
   return out;
@@ -86,11 +86,11 @@ function syncWorkerHooks(proj, enable) {
     const s = hookSettings(file, enable);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(s, null, 2) + '\n');
-    console.log(`  ✓ hook-lar ${enable ? 'yazıldı' : 'silindi'}: ${file}`);
+    console.log(`  ✓ hooks ${enable ? 'written' : 'removed'}: ${file}`);
   }
 }
 
-// ---------- ayırmaq ----------
+// ---------- disconnect ----------
 if (off) {
   if (fs.existsSync(SETTINGS)) fs.writeFileSync(SETTINGS, JSON.stringify(settings, null, 2) + '\n');
   syncWorkerHooks(readProject(), false);
@@ -98,33 +98,33 @@ if (off) {
   if (st?.isSymbolicLink() && path.resolve(CLAUDE_DIR, fs.readlinkSync(LINK)) === OUR_AGENTS) fs.unlinkSync(LINK);
   delete links[name];
   writeLinks(links);
-  console.log(`✓ "${name}" ayrıldı: hook-lar və agent qısayolu silindi.`);
-  console.log(`  Agentlər və ofis planı qalır: ${projectDir(name)}`);
+  console.log(`✓ "${name}" disconnected: hooks and the agents shortcut were removed.`);
+  console.log(`  The agents and the office plan stay in: ${projectDir(name)}`);
   process.exit(0);
 }
 
-// ---------- qoşmaq ----------
+// ---------- connect ----------
 fs.mkdirSync(OUR_AGENTS, { recursive: true });
 fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 
-// layihədə artıq agentlər varsa: --import ilə My Office-a köçürülür, yoxsa dayanırıq
+// if the project already has agents: --import moves them into My Office, otherwise we stop
 const existing = fs.lstatSync(LINK, { throwIfNoEntry: false });
 const pointsToUs = existing?.isSymbolicLink() && path.resolve(CLAUDE_DIR, fs.readlinkSync(LINK)) === OUR_AGENTS;
 if (existing && !pointsToUs) {
   let src = null;
-  try { src = fs.realpathSync(LINK); } catch {} // qırıq qısayol
+  try { src = fs.realpathSync(LINK); } catch {} // broken shortcut
   const files = src ? fs.readdirSync(src).filter((f) => f.endsWith('.md')) : [];
   if (files.length && !importAgents) {
-    fail(`${LINK} qovluğunda artıq ${files.length} agent var. Onları My Office-a köçürmək üçün sonuna --import əlavə edin.`);
+    fail(`${LINK} already has ${files.length} agent(s). Add --import at the end to move them into My Office.`);
   }
   for (const f of files) {
     const dest = path.join(OUR_AGENTS, f);
-    if (fs.existsSync(dest)) console.log(`  ⚠ ${f} My Office-da artıq var, köhnəsi saxlanmadı (layihədəki versiya: ${path.join(src, f)})`);
+    if (fs.existsSync(dest)) console.log(`  ⚠ ${f} is already in My Office, the old one was not kept (project copy: ${path.join(src, f)})`);
     else fs.copyFileSync(path.join(src, f), dest);
   }
   if (existing.isSymbolicLink()) fs.unlinkSync(LINK);
-  else fs.renameSync(LINK, `${LINK}.backup-${Date.now()}`); // real qovluğu silmirik, ehtiyat nüsxə kimi saxlayırıq
-  if (files.length) console.log(`✓ ${files.length} agent My Office-a köçürüldü`);
+  else fs.renameSync(LINK, `${LINK}.backup-${Date.now()}`); // we never delete a real folder; we keep it as a backup
+  if (files.length) console.log(`✓ Moved ${files.length} agent(s) into My Office`);
 }
 if (!pointsToUs) fs.symlinkSync(OUR_AGENTS, LINK, 'dir');
 
@@ -132,35 +132,35 @@ fs.writeFileSync(SETTINGS, JSON.stringify(settings, null, 2) + '\n');
 links[name] = PROJECT;
 writeLinks(links);
 
-// layihənin otağı (project.json): otaq adı və işçilər
+// the project's room (project.json): room name and workers
 const agents = readAgents(OUR_AGENTS);
 let project = readProject();
 if (!project) {
-  // köhnə formatdan (layihədəki .claude/office.json) işçiləri götürürük
+  // take the workers from the old format (.claude/office.json in the project)
   const legacy = path.join(CLAUDE_DIR, 'office.json');
   const old = fs.existsSync(legacy) ? JSON.parse(fs.readFileSync(legacy, 'utf8')) : null;
   project = { room: room ?? old?.name ?? name, people: old?.people ?? defaultPeople(agents) };
-  if (old) { fs.unlinkSync(legacy); console.log('✓ Layihədəki köhnə office.json-dan işçilər götürüldü'); }
+  if (old) { fs.unlinkSync(legacy); console.log('✓ Took the workers from the project\'s old office.json'); }
 }
 if (room) project.room = room;
-// yeni əlavə olunan agentlərə avtomatik işçi veririk
+// newly added agents get a worker automatically
 const have = new Set(project.people.map((p) => p.agent));
 for (const p of defaultPeople(agents)) if (!have.has(p.agent)) project.people.push(p);
 fs.writeFileSync(PJ, JSON.stringify(project, null, 2) + '\n');
 syncWorkerHooks(project, true);
 
-console.log(`✓ "${name}" qoşuldu → ${PROJECT}
-  Otaq:      ${project.room}
-  Agentlər:  ${agents.join(', ') || '(hələ yoxdur)'}
-  Fayllar:   ${projectDir(name)}
+console.log(`✓ "${name}" connected → ${PROJECT}
+  Room:      ${project.room}
+  Agents:    ${agents.join(', ') || '(none yet)'}
+  Files:     ${projectDir(name)}
 
-Növbəti addımlar:
-  1. Ofisi açın (açıqdırsa, otaq özü əlavə olunur):   npm start
-  2. Claude Code-u həmin layihədə YENİDƏN açın (hook-lar və agentlər sessiya başlayanda oxunur).
-  3. Brauzer: http://127.0.0.1:${PORT}
+Next steps:
+  1. Open the office (if it is already open, the room appears by itself):   npm start
+  2. Open Claude Code in that project AGAIN (hooks and agents are read when a session starts).
+  3. Browser: http://127.0.0.1:${PORT}
 `);
 
-// ---------- köməkçilər ----------
+// ---------- helpers ----------
 function readAgents(dir) {
   let files = [];
   try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort(); } catch { return []; }
@@ -172,14 +172,14 @@ function readAgents(dir) {
   });
 }
 
-// agentlər üçün standart işçilər (adları və görünüşü project.json-da dəyişə bilərsiniz)
+// default workers for the agents (you can change their names and looks in project.json)
 function defaultPeople(agents) {
-  const NAMES = ['Aysel', 'Murad', 'Nigar', 'Tural', 'Leyla', 'Rauf', 'Günay', 'Orxan', 'Səbinə', 'Kamran'];
+  const NAMES = ['Mia', 'Sam', 'Nora', 'Eli', 'Zoe', 'Theo', 'Lena', 'Omar', 'Iris', 'Kai'];
   const SHIRTS = ['#3b82c4', '#b05cc2', '#e8684a', '#2f9e64', '#d4a017', '#0ea5e9', '#ec4899', '#7c4dff'];
   const SKINS = ['#f6cfae', '#d6a07a', '#ecbd96', '#a56d4a', '#c8956b'];
   const HAIRS = ['#1d1a1a', '#3a2a20', '#6b4a32', '#8e4a2c', '#d8b46a'];
   return [
-    { agent: 'main', name: 'Rəhbər', role: 'Əsas agent (Claude)', shirt: '#2b2f3a', skin: '#ecbd96', hair: '#3a2a20', pants: '#22252c' },
+    { agent: 'main', name: 'Boss', role: 'Main agent (Claude)', shirt: '#2b2f3a', skin: '#ecbd96', hair: '#3a2a20', pants: '#22252c' },
     ...agents.map((a, i) => ({
       agent: a, name: NAMES[i % NAMES.length], role: a,
       shirt: SHIRTS[i % SHIRTS.length], skin: SKINS[i % SKINS.length], hair: HAIRS[i % HAIRS.length],

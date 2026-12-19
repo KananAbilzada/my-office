@@ -16,8 +16,6 @@ A 3D office for your AI agents: **Claude**, **ChatGPT** and **Gemini**, each on 
 🎬 **1-minute demo:** [watch the video](docs/video/my-office-promo.mp4) (vertical, for phones: [here](docs/video/my-office-promo-vertical.mp4)). Music: "Christmas Spirit" by Shane Ivers (edited), https://www.silvermansound.com, CC BY 4.0.
 
 > Azərbaycanca: [README.az.md](README.az.md)
->
-> Note: the office interface is in Azerbaijani for now; an English interface is planned.
 
 ## Quick start (no coding needed)
 
@@ -68,9 +66,9 @@ An agent with no AI of its own uses the office default, which setup sets.
 - **Whole office:** 🕸 Map → the office → edit → default AI. Or `"model"` in `office.json`.
 - **One chat:** the model list at the top of the chat. Switching between AIs starts a new session that gets the chat so far as text.
 
-To connect ChatGPT, choose **＋ AI qoş…** at the end of a chat's model list or of any AI list in the 🕸 Map: it opens the AI accounts window (also under **AI accounts** below). It downloads OpenAI's Codex (`@openai/codex`, about 370 MB) into `.runtime/codex` and opens the ChatGPT sign-in page in your browser.
+To connect ChatGPT, choose **＋ Add AI…** at the end of a chat's model list or of any AI list in the 🕸 Map: it opens the AI accounts window (also under **AI accounts** below). It downloads OpenAI's Codex (`@openai/codex`, about 370 MB) into `.runtime/codex` and opens the ChatGPT sign-in page in your browser.
 
-To connect Gemini, choose **＋ Gemini qoş…** the same way. It downloads Google's Antigravity CLI (`agy`, about 110 MB, checked against Google's SHA-512) into `.runtime/gemini` and opens the Google sign-in page. Google allows running the unmodified `agy` from another app through ACP ([FAQ](https://antigravity.google/docs/faq/)). The sign-in is stored by `agy` itself (Keychain, `~/.gemini`), so other apps on this computer that use `agy` see the same account.
+To connect Gemini, choose **＋ Add AI…** the same way. It downloads Google's Antigravity CLI (`agy`, about 110 MB, checked against Google's SHA-512) into `.runtime/gemini` and opens the Google sign-in page. Google allows running the unmodified `agy` from another app through ACP ([FAQ](https://antigravity.google/docs/faq/)). The sign-in is stored by `agy` itself (Keychain, `~/.gemini`), so other apps on this computer that use `agy` see the same account.
 
 Know before you use ChatGPT or Gemini:
 

@@ -1,9 +1,9 @@
-// Ofisi dəyişmək: layihə və agent əlavə/silmək, agentin təsvirini, qaydalarını və qadağalarını yazmaq.
-// Həm `npm run office` menyusu (scripts/office.mjs), həm də ofis xəritəsi (/api/org/...) bunu işlədir,
-// ona görə dəyişiklik hər iki yoldan eyni fayllara eyni cür düşür:
-//   projects/<layihə>/project.json      otaq adı, işçilər (ad, vəzifə, rəng, qovluq)
-//   projects/<layihə>/agents/<agent>.md agentin təsviri (frontmatter) və qaydaları (## bölmələr)
-//   office.json                          ofisin adı, Rəhbərin və köməkçinin adı, dizayn, otaqlar
+// Changing the office: add/remove projects and agents, write an agent's description, rules and limits.
+// Both the `npm run office` menu (scripts/office.mjs) and the office Map (/api/org/...) use this,
+// so a change lands in the same files the same way from either path:
+//   projects/<project>/project.json      room name, workers (name, role, color, folder)
+//   projects/<project>/agents/<agent>.md the agent's description (frontmatter) and rules (## sections)
+//   office.json                          office name, the Boss's and helper's names, design, rooms
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, MODEL_RE, PROJECTS, agentsDir, listProjects, projectFile, projectDir } from './lib.mjs';
@@ -46,7 +46,7 @@ export function updateOffice(patch) {
     if (!v) delete o[k]; else o[k] = v;
   }
   if (patch.model !== undefined && MODEL_RE.test(patch.model)) o.model = patch.model;
-  // ofisin öz agentlərinin (Rəhbər...) modeli: { main: "gemini/..." }; "inherit" → ofisin standartı
+  // model of the office's own agents (Boss...): { main: "gemini/..." }; "inherit" → the office default
   if (patch.agentModels && typeof patch.agentModels === 'object') {
     const m = { ...(o.agentModels ?? {}) };
     for (const [agent, v] of Object.entries(patch.agentModels)) {
@@ -91,7 +91,7 @@ export function formatAgent({ fm, sections }) {
 }
 const fmGet = (fm, k) => fm.find(([key]) => key === k)?.[1];
 const fmSet = (fm, k, v) => { const e = fm.find(([key]) => key === k); if (e) e[1] = v; else fm.push([k, v]); };
-// qadağa bölməsinin bəndləri (qalın yazı və s. olduğu kimi qalır — redaktordan geri yazılır)
+// bullets of the limits section (bold text etc. stays as is — it is written back from the editor)
 const bullets = (body) => body.split('\n').filter((l) => /^\s*(?:[-*]|\d+[.)])\s/.test(l)).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim()).filter(Boolean);
 export const limitLines = (doc) => bullets(doc.sections.find((s) => isLimitsTitle(s.title))?.body ?? '');
 export const isLimitsTitle = (t) => /sərhəd|qadağ|limit|boundar|forbid|never/i.test(t ?? '');
@@ -104,9 +104,9 @@ function readProject(project) {
 }
 
 /**
- * Agentin təsvirini, adını/vəzifəsini, qaydalarını və qadağalarını dəyişir.
+ * Changes an agent's description, name/role, rules and limits.
  * patch: { name?, role?, description?, limits?: string[], sections?: [{ title, body }] }
- * sections verilibsə, qadağa bölməsindən başqa bütün bölmələri əvəz edir; limits — qadağa bölməsinin bəndləri.
+ * If sections is given, it replaces every section except the limits section; limits — the bullets of the limits section.
  */
 export function updateAgent(project, agent, patch) {
   checkId(agent, 'Agent');
@@ -127,7 +127,7 @@ export function updateAgent(project, agent, patch) {
     const kept = doc.sections.filter((s) => isLimitsTitle(s.title));
     const next = patch.sections.slice(0, 40).map((s) => ({ title: s.title == null ? null : oneLine(s.title, 80) || 'Notes', body: clean(s.body, 20000) }))
       .filter((s) => !isLimitsTitle(s.title) && (s.title || s.body));
-    // giriş (başlıqsız) əvvəldə, qadağa bölməsi faylda olduğu yerdə qalır
+    // the intro (no title) goes first, the limits section stays where it is in the file
     const at = doc.sections.filter((s) => s.title).findIndex((s) => isLimitsTitle(s.title));
     const titled = next.filter((s) => s.title);
     titled.splice(Math.max(at, 0), 0, ...kept);
@@ -137,7 +137,7 @@ export function updateAgent(project, agent, patch) {
     const lines = patch.limits.map((l) => oneLine(l, 2000)).filter(Boolean).slice(0, 50);
     const at = doc.sections.findIndex((s) => isLimitsTitle(s.title));
     const sec = { title: at >= 0 ? doc.sections[at].title : 'Limits (always follow)', body: lines.map((l) => `- ${l}`).join('\n') };
-    if (lines.join('\n') === limitLines(doc).join('\n')) { /* dəyişməyib: bölmənin mətninə toxunmuruq */ } else if (at >= 0) {
+    if (lines.join('\n') === limitLines(doc).join('\n')) { /* unchanged: leave the section text alone */ } else if (at >= 0) {
       if (lines.length) doc.sections[at] = sec; else doc.sections.splice(at, 1);
     } else if (lines.length) {
       const introAt = doc.sections.findIndex((s) => !s.title);
@@ -149,7 +149,7 @@ export function updateAgent(project, agent, patch) {
   return { project, agent };
 }
 
-/** Ofisin öz qaydaları (office/<fayl>.md): bütün bölmələr. Frontmatter yoxdur. */
+/** The office's own rules (office/<file>.md): all sections. No frontmatter. */
 const OFFICE_RULES = new Set(['rehber', 'menecer']);
 const officeRulesFile = (which) => path.join(ROOT, 'office', `${OFFICE_RULES.has(which) ? which : fail('Unknown rules file')}.md`);
 export const readOfficeRules = (which) => {
@@ -169,7 +169,7 @@ export function listTemplates() {
 }
 
 /**
- * Yeni agent: project.json-a işçi, agents/<id>.md şablondan.
+ * New agent: a worker in project.json, agents/<id>.md from a template.
  * { project, name, role, id?, template?, dir?, description?, teamLead? }
  */
 export function addAgent({ project, name, role, id, template = 'generic', dir, description, teamLead = false }) {
@@ -206,7 +206,7 @@ export function addAgent({ project, name, role, id, template = 'generic', dir, d
   return { project, agent: id, file: path.relative(ROOT, agentFile(project, id)) };
 }
 
-/** Agenti silir: project.json-dan çıxarır, .md faylı agents/.removed/ qovluğuna köçür (geri qaytarmaq olur). */
+/** Removes an agent: takes it out of project.json, moves the .md file to agents/.removed/ (it can be brought back). */
 export function removeAgent(project, agent) {
   checkId(agent, 'Agent');
   const pj = readProject(project);
@@ -223,13 +223,13 @@ export function removeAgent(project, agent) {
   return { project, agent };
 }
 
-/** Yeni layihə (otaq): projects/<id>/project.json + office.json → rooms. Qovluğa qoşmaq: scripts/connect.mjs */
+/** New project (room): projects/<id>/project.json + office.json → rooms. To connect a folder: scripts/connect.mjs */
 export function addProject({ id, room }) {
   room = oneLine(room, 40) || fail('Room name is required');
   id = checkId(id || slug(room), 'Project id');
   if (fs.existsSync(projectFile(id))) fail(`Project "${id}" already exists`);
   const o = readOffice();
-  // Rəhbər bütün otaqlarda eyni adamdır: görünüşü mövcud layihədən götürülür
+  // the Boss is the same person in every room: the look is taken from an existing project
   const boss = listProjects().map((p) => readJson(projectFile(p)).people?.find((x) => x.agent === 'main')).find(Boolean);
   fs.mkdirSync(agentsDir(id), { recursive: true });
   writeJson(projectFile(id), {
@@ -250,7 +250,7 @@ export function listProjectsWithPeople() {
   } catch { return []; }
 }
 
-/** Rəhbərin yönləndirmə qaydaları (office/rehber.md → **Otaq** (`id`): bəndlər). lines: string[] */
+/** The Boss's routing rules (office/rehber.md → **Room** (`id`): bullets). lines: string[] */
 export function updateRouting(project, room, lines) {
   checkId(project, 'Project');
   const file = path.join(ROOT, 'office', 'rehber.md');

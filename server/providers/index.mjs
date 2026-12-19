@@ -1,17 +1,17 @@
-// Ofisin AI provayderləri. Hər AI-ı şirkətin öz rəsmi mühərriki işlədir, siz öz hesabınızla daxil olursunuz:
+// The office's AI providers. Each AI runs on its maker's own official engine, and you sign in with your own account:
 //   Claude  → Claude Code (Claude Agent SDK)
 //   ChatGPT → OpenAI Codex (Codex App Server)
 //   Gemini  → Google Antigravity CLI (agy, Agent Client Protocol)
-// Hər provayder eyni kiçik interfeysi verir:
+// Every provider exposes the same small interface:
 //
 //   id, label
-//   caps                         { fast, rewindFiles, suggestions } — panel olmayan düymələri gizlədir
-//   query({ prompt, options })   mesaj axını qəbul edir, Claude Agent SDK formasında hadisələr verir;
-//                                qaytarılan obyektdə: interrupt(), stopTask(id), applyFlagSettings(), close()
-//   sessionMessages(id, { dir }) sessiyanın mesajları (uuid-lərlə) — söhbətdə geri qayıtmaq üçün
+//   caps                         { fast, rewindFiles, suggestions } — hides panel buttons the provider doesn't support
+//   query({ prompt, options })   takes a message stream, yields events in the Claude Agent SDK format;
+//                                the returned object has: interrupt(), stopTask(id), applyFlagSettings(), close()
+//   sessionMessages(id, { dir }) the session's messages (with uuids) — for going back in the chat
 //   rewindFiles({ sessionId, cwd, uuid, dryRun })
 //
-// Provayder modelin adından bilinir: "claude-opus-5-5", "opus" → Claude; "chatgpt/gpt-6.3-astra" → ChatGPT;
+// The provider is known from the model name: "claude-opus-5-5", "opus" → Claude; "chatgpt/gpt-6.3-astra" → ChatGPT;
 // "gemini/gemini-4-neon" → Gemini.
 import { claude } from './claude.mjs';
 import { codex, PREFIX as CHATGPT } from './codex.mjs';
@@ -23,9 +23,9 @@ export const providerOf = (model) => {
   return m.startsWith(CHATGPT) ? codex : m.startsWith(GEMINI) ? gemini : claude;
 };
 
-// Claude-dan başqa AI-lar (AI hesabları, model siyahısı, "＋ ... qoş"): hesab id-si, mühərrik, yüklənən həcm
+// AIs other than Claude (AI accounts, model list, "＋ Add ..."): account id, engine, download size
 export const OTHER_AIS = [
-  { id: 'chatgpt', name: 'ChatGPT', provider: codex, engine: 'OpenAI-ın rəsmi Codex proqramı', size: 'təxminən 370 MB', signIn: 'ChatGPT-yə daxil ol', connect: '＋ ChatGPT qoş…' },
-  { id: 'gemini', name: 'Gemini', provider: gemini, engine: 'Google-un rəsmi Antigravity CLI-ı', size: 'təxminən 110 MB', signIn: 'Gemini-yə daxil ol', connect: '＋ Gemini qoş…' },
+  { id: 'chatgpt', name: 'ChatGPT', provider: codex, engine: "OpenAI's official Codex app", size: 'about 370 MB', signIn: 'Sign in to ChatGPT', connect: '＋ Add ChatGPT…' },
+  { id: 'gemini', name: 'Gemini', provider: gemini, engine: "Google's official Antigravity CLI", size: 'about 110 MB', signIn: 'Sign in to Gemini', connect: '＋ Add Gemini…' },
 ];
 export const otherAi = (id) => OTHER_AIS.find((a) => a.id === id) ?? null;

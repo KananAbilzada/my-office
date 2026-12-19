@@ -1,12 +1,12 @@
-// Cavab bitəndə "hansı fayllar dəyişdi" (Claude-dakı kimi): Claude-un Edit/Write/MultiEdit/NotebookEdit
-// alətlərindən (işçinin özü və köməkçiləri) dəyişiklikləri yığırıq və hər fayl üçün +/− sayı və diff veririk.
-// Yalnız uğurla bitən alətlər sayılır. Bash ilə edilən dəyişiklikləri Claude izləmir, onlar burada görünmür.
+// When a reply ends, "which files changed" (like in Claude): we collect changes from Claude's Edit/Write/MultiEdit/NotebookEdit
+// tools (the worker itself and its helpers) and give a +/− count and a diff for each file.
+// Only tools that finished successfully count. Claude does not track changes made with Bash, so they don't show here.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
-const MAX_LINES_PER_FILE = 400;   // diff-də göstərilən sətir
-const MAX_TOTAL_CHARS = 120_000;  // bir kartın ümumi ölçüsü (söhbət diskdə saxlanılır)
+const MAX_LINES_PER_FILE = 400;   // lines shown in the diff
+const MAX_TOTAL_CHARS = 120_000;  // total size of one card (the chat is saved to disk)
 const CONTEXT = 3;
 
 const lines = (s) => {
@@ -17,7 +17,7 @@ const lines = (s) => {
   return out;
 };
 
-// sətir-sətir diff (LCS). Çox böyükdürsə: köhnə hamısı "−", yeni hamısı "+".
+// line-by-line diff (LCS). If it is too big: all old lines "−", all new lines "+".
 function diffLines(a, b) {
   let s = 0;
   while (s < a.length && s < b.length && a[s] === b[s]) s++;
@@ -46,7 +46,7 @@ function diffLines(a, b) {
   return [...head, ...mid, ...tail];
 }
 
-// uzun dəyişməz hissələri "…" ilə qısaldır (dəyişikliyin ətrafında 3 sətir qalır)
+// shortens long unchanged parts with "…" (3 lines are kept around each change)
 function trimContext(rows) {
   const keep = rows.map(() => false);
   rows.forEach(([k], i) => {
@@ -63,7 +63,7 @@ function trimContext(rows) {
 
 export function createChangeTracker(root) {
   const pending = new Map(); // tool_use_id → { file, rows, created }
-  let files = new Map();     // fayl → { path, added, removed, created, rows }
+  let files = new Map();     // file → { path, added, removed, created, rows }
   const rel = (f) => {
     const r = path.relative(root, f);
     return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : f;
@@ -76,7 +76,7 @@ export function createChangeTracker(root) {
     if (!file) return;
     let rows = [], created = false;
     if (block.name === 'Edit' && typeof input.diff === 'string') {
-      // ChatGPT (Codex) dəyişikliyi hazır unified diff kimi verir
+      // ChatGPT (Codex) gives the change as a ready unified diff
       created = input.kind === 'add';
       for (const l of input.diff.split('\n')) {
         if (/^(---|\+\+\+|diff |index )/.test(l)) continue;
@@ -84,11 +84,11 @@ export function createChangeTracker(root) {
         else if (l.startsWith('+')) rows.push(['+', l.slice(1)]);
         else if (l.startsWith('-')) rows.push(['-', l.slice(1)]);
         else if (l.startsWith(' ')) rows.push([' ', l.slice(1)]);
-        else if (created && l) rows.push(['+', l]); // yeni fayl: Codex məzmunu işarəsiz verə bilər
+        else if (created && l) rows.push(['+', l]); // new file: Codex may give the content without markers
       }
     } else if (block.name === 'Edit' || block.name === 'MultiEdit') {
       const edits = block.name === 'Edit' ? [input] : (input.edits ?? []);
-      // alət hələ işləməyib: faylı oxuyub dəyişikliyi özümüz tətbiq edirik ki, ətrafdakı sətirlər də görünsün
+      // the tool hasn't run yet: we read the file and apply the change ourselves so the surrounding lines show too
       let before = null;
       try { before = fs.readFileSync(file, 'utf8'); } catch {}
       let after = before;
@@ -99,15 +99,15 @@ export function createChangeTracker(root) {
       }
       if (after != null) rows = diffLines(lines(before), lines(after));
       else {
-        // faylı oxumaq olmadı: yalnız dəyişən parça
+        // could not read the file: only the changed part
         for (const e of edits) {
           if (rows.length) rows.push(['…', '']);
           rows.push(...diffLines(lines(e.old_string), lines(e.new_string)));
         }
       }
     } else if (block.name === 'Write') {
-      // alət hələ işləməyib: köhnə məzmunu indi oxuyuruq
-      // (previous: provayder köhnə məzmunu özü verir — başqa AI-ın hadisəsi fayl yazılandan sonra da gələ bilər)
+      // the tool hasn't run yet: we read the old content now
+      // (previous: the provider gives the old content itself — another AI's event may arrive after the file is written)
       let old = input.previous ?? null;
       if (!('previous' in input)) try { old = fs.readFileSync(file, 'utf8'); } catch {}
       created = old == null;
@@ -132,7 +132,7 @@ export function createChangeTracker(root) {
     files.set(p.file, f);
   }
 
-  // bu cavabın dəyişiklikləri (və sıfırlama)
+  // this reply's changes (and reset)
   function take() {
     const list = [...files.values()];
     files = new Map();

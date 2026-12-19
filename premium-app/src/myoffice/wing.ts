@@ -150,7 +150,7 @@ function furnish(rooms: TeamRoom[], desks: TeamDesk[]) {
     const lead = desks.find((d) => d.room === r.id && d.lead);
     if (lead) decor.push(['Presentation_Chart_01', r.maxX - 0.75, lead.z, -Math.PI / 2, 0.8, 0.8]);
     if (slot === 0) {
-      // west wall (solid behind the Rəhbər's office): photocopier, bookcase, two filing cabinets, a cork board, a clock
+      // west wall (solid behind the Boss's office): photocopier, bookcase, two filing cabinets, a cork board, a clock
       put('Photocopier_01', 3.0, -13.6, W_, 0.65, 1.45);
       put('Shelf_02', 2.8, -11.0, W_, 0.5, 2.25);
       put('Cabinets_01', 2.8, -8.75, W_, 0.58, 0.5);

@@ -1,5 +1,5 @@
 // My Office: clicking a person in the premium office opens My Office's own task panel (web/tasks.js):
-// the task goes straight to that agent (its own Claude session), the Rəhbər hands work out to the team,
+// the task goes straight to that agent (its own Claude session), the Boss hands work out to the team,
 // and permission/question cards show over the asking person's head.
 import { useEffect } from 'react';
 import { listenToServer } from '../core/serverStream';
@@ -17,23 +17,23 @@ const MARKUP = `
 <aside id="taskPanel" class="task-panel" hidden>
   <header class="tp-head">
     <div><b id="tpRoom"></b><small id="tpState"></small></div>
-    <button id="tpClose" class="tp-icon" title="Bağla">✕</button>
+    <button id="tpClose" class="tp-icon" title="Close">✕</button>
   </header>
   <div class="tp-tools">
-    <select id="tpMode" title="Claude nə vaxt soruşsun">
-      <option value="default">Soruşsun (normal)</option>
-      <option value="acceptEdits">Redaktələri özü qəbul etsin</option>
-      <option value="auto">Avtomatik (riskli olanda soruşur)</option>
-      <option value="plan">Yalnız plan qursun</option>
+    <select id="tpMode" title="When Claude should ask">
+      <option value="default">Ask first (normal)</option>
+      <option value="acceptEdits">Accept edits on its own</option>
+      <option value="auto">Auto (asks when risky)</option>
+      <option value="plan">Plan only</option>
     </select>
-    <button id="tpFast" type="button" class="tp-ibtn tp-fast" aria-pressed="false" aria-label="Fast mode" title="Fast mode: daha sürətli cavab (bahalıdır)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
-    <button id="tpReset" type="button" class="tp-ibtn" aria-label="Yeni söhbət" title="Yeni söhbət. Köhnə söhbətlər silinmir: yuxarıdakı siyahıda qalır, onlara qayıdıb davam etmək olar."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-    <button id="tpStop" type="button" class="tp-ibtn danger" aria-label="Dayandır" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+    <button id="tpFast" type="button" class="tp-ibtn tp-fast" aria-pressed="false" aria-label="Fast mode" title="Fast mode: faster replies (costs more)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
+    <button id="tpReset" type="button" class="tp-ibtn" aria-label="New chat" title="New chat. Old chats are not deleted: they stay in the list above, and you can go back and continue them."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="tpStop" type="button" class="tp-ibtn danger" aria-label="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
   </div>
   <div id="tpConvs" class="tp-convs" hidden></div>
   <div class="tp-tabs">
-    <button type="button" data-tab="chat" class="on">Söhbət</button>
-    <button type="button" data-tab="history">Tapşırıqlar <span id="tpHistCount"></span></button>
+    <button type="button" data-tab="chat" class="on">Chat</button>
+    <button type="button" data-tab="history">Tasks <span id="tpHistCount"></span></button>
     <a id="tpPortal" target="_blank" rel="noopener" hidden></a>
   </div>
   <div id="tpAsks" class="tp-asks"></div>
@@ -41,12 +41,12 @@ const MARKUP = `
   <ol id="tpHistory" class="tp-history" hidden></ol>
   <form id="tpForm" class="tp-form">
     <textarea id="tpInput" rows="3"></textarea>
-    <button id="tpSend" type="submit">Göndər</button>
+    <button id="tpSend" type="submit">Send</button>
   </form>
-  <p class="tp-note">Tapşırıq layihənin öz qovluğunda icra olunur. Bir işçinin bir neçə söhbəti eyni vaxtda işləyə bilər; eyni faylı dəyişsələr, Claude faylın dəyişdiyini görüb yenidən oxuyur.</p>
+  <p class="tp-note">Tasks run in the project's own folder. A worker can have several chats running at once; if they change the same file, Claude sees the change and reads the file again.</p>
 </aside>`;
 
-/** The Rəhbər belongs to no project: his conversation is the office's own ("office:main" on the server).
+/** The Boss belongs to no project: his conversation is the office's own ("office:main" on the server).
  *  He picks the project and the worker himself; the worker starts at once. */
 const OFFICE = 'office';
 function findPerson(project: string, agent: string) {
@@ -81,18 +81,18 @@ export function openTasks(key: string) {
   else ui.openPanel(p.project, p.agent);
 }
 
-/** A general task for the Rəhbər: he decides who in the team does it. Opens his panel so the answer shows. */
+/** A general task for the Boss: he decides who in the team does it. Opens his panel so the answer shows. */
 export async function sendToLead(prompt: string) {
   const r = await fetch('/api/task', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-office-ui': '1' },
     body: JSON.stringify({ project: OFFICE, agent: 'main', prompt, mode: localStorage.getItem('office-mode') || 'default' }),
   });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Xəta ${r.status}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
   openTasks(LEAD);
 }
 
-/** An image pasted into the Rəhbər box: his panel opens with the image (and the typed text) ready to send. */
+/** An image pasted into the Boss box: his panel opens with the image (and the typed text) ready to send. */
 export function pasteToLead(files: File[], text: string) {
   openTasks(LEAD);
   return ui?.attach(files, text);

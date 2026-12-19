@@ -1,17 +1,17 @@
-// Ofisin Rəhbəri (adı office.json → "bossName"): heç bir layihəyə bağlı deyil, bütün ofis üçün bir sessiyadır.
-// Tapşırığı oxuyur, layihəni və işçini seçir, assign_task aləti ilə göndərir, işçinin sessiyası dərhal başlayır.
+// The office's Boss (name in office.json → "bossName"): tied to no project, one session for the whole office.
+// Reads the task, picks the project and the worker, sends it with the assign_task tool, and the worker's session starts at once.
 //
-// - Qaydaları: office/rehber.md (istədiyiniz kimi dəyişə bilərsiniz)
-// - Komanda siyahısı hər tapşırıqda projects/*/project.json və agent fayllarından yenidən qurulur.
+// - Rules: office/rehber.md (change them as you like)
+// - The team list is rebuilt on every task from projects/*/project.json and the agent files.
 import { fillNames } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ROOT, agentsDir } from './lib.mjs';
 
-/** Rəhbərin söhbəti bu "layihə" adı altında saxlanılır ("office:main"). */
+/** The Boss's chat is kept under this "project" name ("office:main"). */
 export const OFFICE_ID = 'office';
-export const officeProject = () => ({ id: OFFICE_ID, room: 'Ofis', path: ROOT, office: true });
+export const officeProject = () => ({ id: OFFICE_ID, room: 'Office', path: ROOT, office: true });
 
 const RULES = path.join(ROOT, 'office', 'rehber.md');
 
@@ -23,15 +23,15 @@ function agentDescription(projectId, agent) {
   } catch { return ''; }
 }
 
-// Ofisin öz agentlərinin (Rəhbər...) modeli: office.json → "agentModels" ({ "main": "gemini/gemini-4-neon" }); yoxdursa null (ofisin standartı)
+// Model of the office's own agents (Boss...): office.json → "agentModels" ({ "main": "gemini/gemini-4-neon" }); null if missing (the office default)
 export function officeAgentModel(settings, agent) {
   const m = settings?.agentModels?.[agent];
   return typeof m === 'string' && m && m !== 'inherit' ? m : null;
 }
 
 /**
- * İşçinin öz modeli (agents/<agent>.md → "model:"), birbaşa söhbətdə də işlənsin deyə.
- * "inherit" və ya yoxdursa null (ofisin standart modeli). "opus" yazılıbsa və ofisin modeli Opus-dursa, o versiya qalır.
+ * The worker's own model (agents/<agent>.md → "model:"), so it is used in a direct chat too.
+ * null for "inherit" or when missing (the office default model). If it says "opus" and the office model is Opus, that version stays.
  */
 export function agentModel(projectId, agent, officeModel) {
   if (!agent || agent === 'main') return null;
@@ -46,7 +46,7 @@ export function agentModel(projectId, agent, officeModel) {
 }
 
 function roster(projects) {
-  const lines = ['## Layihələr və işçilər'];
+  const lines = ['## Projects and workers'];
   for (const p of projects) {
     if (p.error) continue;
     lines.push('', `### ${p.room ?? p.id} (project: \`${p.id}\`)`);
@@ -66,25 +66,25 @@ export function rehberPrompt(projects) {
 }
 
 /**
- * Claude sessiyası üçün seçimlər: yalnız assign_task aləti, fayl/əmr alətləri yoxdur,
- * istifadəçi və layihə ayarları (hook-lar, pluginlər, CLAUDE.md) yüklənmir.
+ * Options for the Claude session: only the assign_task tool, no file/command tools,
+ * user and project settings (hooks, plugins, CLAUDE.md) are not loaded.
  */
 export function rehberOptions({ projects, assign }) {
   const officeTools = [{
     name: 'assign_task',
-    description: 'Tapşırığı layihənin işçisinə göndərir. İşçi dərhal öz sessiyasında işə başlayır.',
+    description: 'Sends the task to a project worker. The worker starts at once in their own session.',
     schema: {
-      project: z.string().describe('Layihənin id-si, məs. "demo"'),
-      agent: z.string().describe('İşçinin agent adı, məs. "ios", "lead"'),
-      title: z.string().describe('Vərəqin başlığı: 3–7 söz'),
-      task: z.string().describe('İşçiyə gedən tam tapşırıq mətni (işçi bu söhbəti görmür)'),
+      project: z.string().describe('The project id, e.g. "demo"'),
+      agent: z.string().describe('The worker\'s agent name, e.g. "ios", "lead"'),
+      title: z.string().describe('Title for the paper: 3–7 words'),
+      task: z.string().describe('Full task text for the worker (the worker does not see this chat)'),
     },
     run: async ({ project, agent, title, task }) => {
       try {
         const who = assign({ project, agent, title, task });
-        return { text: `Göndərildi: ${who}. İşçi işə başladı.` };
+        return { text: `Sent to ${who}. The worker has started.` };
       } catch (e) {
-        return { text: `Göndərilmədi: ${e.message}`, isError: true };
+        return { text: `Not sent: ${e.message}`, isError: true };
       }
     },
   }];
@@ -97,9 +97,9 @@ export function rehberOptions({ projects, assign }) {
 }
 
 /**
- * Layihə işçisinin sessiyası üçün: ask_teammate aləti. İşçi komanda yoldaşından (adətən lead-dən) nəsə istəyir;
- * ofisdə soruşan özü durub o işçinin masasına gedir , çatanda həmin işçinin yeni söhbəti başlayır.
- * O işçinin son cavabı avtomatik soruşanın söhbətinə qayıdır.
+ * For a project worker's session: the ask_teammate tool. The worker asks a teammate (usually the lead) for something;
+ * in the office the asker gets up and walks to that worker's desk, and on arrival that worker's new chat starts.
+ * That worker's last answer comes back to the asker's chat automatically.
  */
 export function workerOptions({ projects, from, ask }) {
   const p = projects.find((x) => x.id === from.project && !x.error);

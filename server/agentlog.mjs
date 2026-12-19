@@ -1,7 +1,7 @@
-// Rəhbərin (və ya başqa agentin) sub-agent kimi ötürdüyü tapşırığın söhbəti.
-// Belə tapşırıq işçinin öz söhbətində deyil, ötürənin sessiyasında gedir; Claude Code onun transkriptini
-// ~/.claude/projects/<qovluq>/<sessiya>/subagents/agent-<id>.jsonl faylında saxlayır (yanında .meta.json: toolUseId).
-// Paneldə işçiyə klik edəndə onun son işini (xəta ilə bitibsə, səbəbini də) göstərmək üçün oxuyuruq.
+// The chat of a task the Boss (or another agent) handed off as a sub-agent.
+// Such a task runs in the sender's session, not in the worker's own chat; Claude Code keeps its transcript in
+// ~/.claude/projects/<folder>/<session>/subagents/agent-<id>.jsonl (next to it, .meta.json: toolUseId).
+// We read it to show the worker's latest work (and the reason, if it ended with an error) when you click the worker in the panel.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,7 @@ const MAX_FILE = 30_000_000;
 const MAX_MSGS = 300;
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-const found = new Map(); // toolUseId → transkript faylı (tapılan yer dəyişmir)
+const found = new Map(); // toolUseId → transcript file (where it was found doesn't change)
 
 function subagentDirs(session) {
   let projectDirs = [];
@@ -34,7 +34,7 @@ function subagentDirs(session) {
 
 function findTranscript(toolUseId, session) {
   if (found.has(toolUseId)) return found.get(toolUseId);
-  // sessiya məlumdursa, əvvəl yalnız orada axtarırıq; tapılmasa — hər yerdə
+  // if the session is known, search only there first; if not found — everywhere
   for (const dirs of session ? [subagentDirs(session), subagentDirs()] : [subagentDirs()]) {
     for (const dir of dirs) {
       let files;
@@ -53,14 +53,14 @@ function findTranscript(toolUseId, session) {
   return null;
 }
 
-// alət çağırışının qısa təsviri (Claude Code-dakı kimi bir sətir)
+// a short description of a tool call (one line, as in Claude Code)
 function toolLine(name, input = {}) {
   const short = name.startsWith('mcp__') ? name.split('__').pop() : name;
   const arg = input.description || input.file_path || input.path || input.pattern || input.url || input.command || input.prompt || '';
   return `${short}${arg ? ` · ${cut(String(arg).replace(/\s+/g, ' '), 140)}` : ''}`;
 }
 
-// sessiyanın subagents/ qovluğundakı meta faylları: [{ agentId, meta }]
+// meta files in the session's subagents/ folder: [{ agentId, meta }]
 function metasIn(session) {
   const out = [];
   if (!session) return out;
@@ -76,16 +76,16 @@ function metasIn(session) {
   }
   return out;
 }
-/** Bu sessiyada həmin tapşırığı (tool_use id) icra edən sub-agentin id-si — SendMessage ilə davam etdirmək üçün */
+/** The id of the sub-agent running that task (tool_use id) in this session — to continue it with SendMessage */
 export const agentIdIn = (session, toolUseId) => metasIn(session).find((x) => x.meta.toolUseId === toolUseId)?.agentId ?? null;
-/** sub-agent id → onu başladan tapşırığın tool_use id-si (tarixçədəki qeyd) */
+/** sub-agent id → the tool_use id of the task that started it (the note in the history) */
 export const toolUseIdOf = (session, agentId) => metasIn(session).find((x) => x.agentId === agentId)?.meta.toolUseId ?? null;
 
 /**
- * Söhbət əvvəlki mesaja qaytarılıb yeni sessiya kimi fork olunanda Claude sub-agentlərin transkriptlərini
- * yeni sessiyanın qovluğunda axtarır və tapmır ("No transcript found for agent ID") — limitə düşüb dayanan
- * işçini qaldığı yerdən davam etdirmək (SendMessage) mümkün olmur. Ona görə köhnə sessiyanın subagents/
- * qovluğunu yeni sessiyaya köçürürük (surət: iki söhbət bir-birinin faylını dəyişmir; olan fayla toxunmuruq).
+ * When a chat is taken back to an earlier message and forked as a new session, Claude looks for the sub-agents'
+ * transcripts in the new session's folder and doesn't find them ("No transcript found for agent ID") — a worker that
+ * stopped on a limit can't be continued from where it left off (SendMessage). So we copy the old session's subagents/
+ * folder into the new session (a copy: the two chats don't change each other's files; existing files are left alone).
  */
 export function inheritSubagents(fromSession, toSession) {
   if (!fromSession || !toSession || fromSession === toSession) return 0;
@@ -108,20 +108,20 @@ export function inheritSubagents(fromSession, toSession) {
 }
 
 /**
- * Ötürülmüş tapşırığı işçinin öz söhbəti kimi davam etdirmək (Claude app-da sub-agenti ayrıca nişanda açmaq kimi):
- * sub-agentin transkripti yeni, adi sessiya faylına köçürülür (sessionId yeni, sidechain deyil), sonra o sessiya
- * "resume" ilə davam edir. Orijinal fayla toxunulmur. Qaytarır: köçürülən mesaj sayı, yoxsa 0 (transkript yoxdur).
+ * Continue a handed-off task as the worker's own chat (like opening a sub-agent in its own tab in the Claude app):
+ * the sub-agent's transcript is copied into a new, regular session file (new sessionId, not a sidechain), then that
+ * session continues with "resume". The original file is not touched. Returns: number of messages copied, or 0 (no transcript).
  */
 export function forkAgentTranscript(toolUseId, session, newSessionId) {
   const file = toolUseId && findTranscript(toolUseId, session);
   if (!file || fs.statSync(file).size > MAX_FILE) return 0;
-  const dir = path.dirname(path.dirname(path.dirname(file))); // ~/.claude/projects/<qovluq>
+  const dir = path.dirname(path.dirname(path.dirname(file))); // ~/.claude/projects/<folder>
   const out = [];
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line) continue;
     let e;
     try { e = JSON.parse(line); } catch { continue; }
-    if (String(e.type).startsWith('api-request')) continue; // yalnız jurnal, söhbətin hissəsi deyil
+    if (String(e.type).startsWith('api-request')) continue; // only a log entry, not part of the chat
     delete e.agentId;
     if ('isSidechain' in e) e.isSidechain = false;
     if ('sessionId' in e) e.sessionId = newSessionId;
@@ -143,13 +143,13 @@ const sessionFile = (session) => {
 };
 
 /**
- * Köhnə söhbətin (Claude sessiyasının) paneldə göstəriləcək mesajları — ofisdə nişanı olmayan söhbəti yenidən
- * açmaq üçün (terminaldan, silinmiş və ya fork olunmuş söhbət). { found, messages: [{ role, text, t }] }
+ * The messages of an old chat (a Claude session) to show in the panel — to reopen a chat that has no tab in the
+ * office (from the terminal, deleted or forked). { found, messages: [{ role, text, t }] }
  */
 export function readSessionChat(session) {
   const file = session && /^[\w-]+$/.test(session) && sessionFile(session);
   if (!file) return { found: false, messages: [] };
-  if (fs.statSync(file).size > MAX_FILE * 2) return { found: true, messages: [{ role: 'note', text: 'Söhbət çox böyükdür — keçmiş mesajlar göstərilmir, amma Claude onu xatırlayır.' }] };
+  if (fs.statSync(file).size > MAX_FILE * 2) return { found: true, messages: [{ role: 'note', text: 'The chat is too large — past messages are not shown, but Claude remembers it.' }] };
   const messages = [];
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line) continue;
@@ -159,14 +159,14 @@ export function readSessionChat(session) {
     const t = Date.parse(e.timestamp) || undefined;
     const content = e.message?.content;
     const text = (typeof content === 'string' ? content : (content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n')).trim();
-    if (!text || text.startsWith('<')) continue; // alət nəticələri, köməkçi xəbərləri, əmrlər
+    if (!text || text.startsWith('<')) continue; // tool results, helper notices, commands
     if (e.type === 'user') messages.push({ role: 'user', text: cut(text.replace(/^\[Office (?:note|relay)[\s\S]*?\]\s*/, ''), 20_000), t });
     else if (!e.isApiErrorMessage) messages.push({ role: 'assistant', text: cut(text, 40_000), t });
   }
   return { found: true, messages: messages.slice(-MAX_MSGS) };
 }
 
-/** Sessiyanın surəti yeni id ilə (orijinala toxunulmur; terminalda hələ açıq ola bilər) + onun köməkçiləri */
+/** A copy of the session under a new id (the original isn't touched; it may still be open in a terminal) + its helpers */
 export function copySession(fromSession, toSession) {
   const file = sessionFile(fromSession);
   if (!file) return 0;
@@ -190,7 +190,7 @@ export function readAgentLog(toolUseId, session) {
   if (!file) return { found: false, messages: [] };
   let raw;
   try {
-    if (fs.statSync(file).size > MAX_FILE) return { found: true, messages: [{ role: 'error', text: 'Söhbət çox böyükdür, göstərilə bilmir.' }] };
+    if (fs.statSync(file).size > MAX_FILE) return { found: true, messages: [{ role: 'error', text: 'The chat is too large to show.' }] };
     raw = fs.readFileSync(file, 'utf8');
   } catch { return { found: false, messages: [] }; }
 
@@ -198,7 +198,7 @@ export function readAgentLog(toolUseId, session) {
   let model = null;
   const push = (m) => {
     const last = messages.at(-1);
-    // ardıcıl alət çağırışları bir blokda
+    // consecutive tool calls go in one block
     if (m.role === 'tools' && last?.role === 'tools') { last.tools.push(...m.tools); return; }
     messages.push(m);
   };
@@ -206,7 +206,7 @@ export function readAgentLog(toolUseId, session) {
     if (!line) continue;
     let e;
     try { e = JSON.parse(line); } catch { continue; }
-    // işləyən sub-agentə SendMessage ilə gələn mesaj (sizin paneldən yazdığınız da) transkriptdə "meta" kimi yazılır
+    // a message sent to a running sub-agent with SendMessage (including what you write from the panel) is recorded as "meta" in the transcript
     const relayed = e.type === 'user' && e.isMeta && e.origin?.kind === 'coordinator';
     if ((e.type !== 'user' && e.type !== 'assistant') || (e.isMeta && !relayed)) continue;
     const t = Date.parse(e.timestamp) || undefined;
@@ -225,10 +225,10 @@ export function readAgentLog(toolUseId, session) {
     }
     if (e.isApiErrorMessage || e.error) {
       const text = (content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-      push({ role: 'error', text: text || `Xəta: ${e.error}`, t });
+      push({ role: 'error', text: text || `Error: ${e.error}`, t });
       continue;
     }
-    // işçinin həqiqətən işlədiyi model (hər cavabda yazılır; sonuncunu götürürük)
+    // the model the worker actually ran on (written in every reply; we take the last one)
     if (e.message?.model && e.message.model !== '<synthetic>') model = e.message.model;
     for (const b of Array.isArray(content) ? content : []) {
       if (b.type === 'text' && b.text?.trim()) push({ role: 'assistant', text: cut(b.text, 40_000), t });
@@ -239,8 +239,8 @@ export function readAgentLog(toolUseId, session) {
 }
 
 /**
- * Sessiyanın son kontekst ölçüsü (token): transkriptin sonundakı əsas söhbətin son cavabının usage-i.
- * Faylın yalnız sonu oxunur (2 MB). Sıxışdırmadan sonra hələ cavab yoxdursa, null.
+ * The session's latest context size (tokens): the usage of the main chat's last reply at the end of the transcript.
+ * Only the end of the file is read (2 MB). null if there is no reply yet after compaction.
  */
 export function lastContext(session) {
   let projectDirs = [];
@@ -265,7 +265,7 @@ export function lastContext(session) {
         return (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) || null;
       }
       return null;
-    } catch { /* bu qovluqda deyil */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+    } catch { /* not in this folder */ } finally { if (fd !== undefined) fs.closeSync(fd); }
   }
   return null;
 }

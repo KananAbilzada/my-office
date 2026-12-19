@@ -588,7 +588,7 @@ export function RoomSigns() {
       {TEAM.rooms.map((r) => (
         <Html key={r.id} portal={labelPortal} position={[(r.minX + r.maxX) / 2, 3.2, r.minZ + 0.4]} center distanceFactor={26} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
           <div style={{ padding: '3px 10px', borderRadius: 8, background: 'rgba(17,20,28,0.85)', color: '#e8eaf0', font: '600 13px ui-sans-serif, system-ui', whiteSpace: 'nowrap', border: '1px solid rgba(255,255,255,0.12)' }}>
-            {r.name}{r.project ? '' : ' · boş'}
+            {r.name}{r.project ? '' : ' · empty'}
           </div>
         </Html>
       ))}

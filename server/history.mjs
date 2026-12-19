@@ -1,21 +1,21 @@
-// Hər agentin tapşırıq tarixçəsi: kim verib, nə verilib, necə bitib.
-// Ofisin öz söhbətlərinin hook hadisələrindən qurulur: paneldən verdiyiniz və Rəhbərin ötürdüyü tapşırıqlar.
+// Each agent's task history: who gave it, what was given, how it ended.
+// Built from the hook events of the office's own chats: tasks you gave from the panel and tasks the Boss handed on.
 //
-//   source: "user"  — tapşırığı siz vermisiniz (terminal və ya panel)
-//           "main"  — Rəhbər ötürüb
-//           "<agent>" — başqa agent ötürüb
+//   source: "user"  — you gave the task (terminal or panel)
+//           "main"  — the Boss handed it on
+//           "<agent>" — another agent handed it on
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { toolUseIdOf } from './agentlog.mjs';
 
 const MAX = 1000;
 
-/** Claude Code-un arxa plan sub-agenti bitəndə sessiyaya göndərdiyi xəbər: <task-notification>…<tool-use-id>…<status>… */
+/** The notice Claude Code sends to the session when a background sub-agent finishes: <task-notification>…<tool-use-id>…<status>… */
 export function taskNotification(prompt) {
   if (!/^\s*<task-notification\b/.test(prompt ?? '')) return null;
   const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(prompt)?.[1]?.trim() ?? null;
   const status = /<status>([^<]+)<\/status>/.exec(prompt)?.[1]?.trim() ?? 'completed';
-  // bitmə xəbərinin qısa izahı (xəta ilə bitəndə səbəbi: limit, API xətası...)
+  // short summary of the finish notice (when it ended with an error, the reason: limit, API error...)
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(prompt)?.[1]?.trim() ?? null;
   const taskId = /<task-id>([^<]+)<\/task-id>/.exec(prompt)?.[1]?.trim() ?? null;
   return { toolUseId, taskId, ok: status === 'completed', summary };
@@ -34,7 +34,7 @@ export function createHistory({ file, broadcast }) {
       fs.writeFile(file, JSON.stringify(items), { mode: 0o600 }, () => fs.chmod(file, 0o600, () => {}));
     }, 500);
   };
-  // servis dayananda gözləyən yazı dərhal diskə
+  // when the service stops, write any pending save to disk at once
   const flush = () => { clearTimeout(timer); if (pending) { pending = false; fs.writeFileSync(file, JSON.stringify(items), { mode: 0o600 }); } };
   const publish = (item) => { broadcast({ type: 'history', item }); save(); };
 
@@ -62,12 +62,12 @@ export function createHistory({ file, broadcast }) {
   }
 
   const isAgentTool = (ev) => ev.tool === 'Agent' || ev.tool === 'Task';
-  // sessiya → son SendMessage (kimə, nə yazdı): davam etdirilən agentin tapşırığına başlıq olur
+  // session → last SendMessage (to whom, what it wrote): becomes the title of the resumed agent's task
   const lastSend = new Map();
 
-  // Sub-agent işə düşdü. Yeni işə salınıbsa (Agent aləti), onun tapşırığına agent id-si yazılır.
-  // Əvvəl işləmiş agent SendMessage ilə davam etdirilibsə, Agent aləti çağırılmır: köhnə tapşırığı yenidən
-  // açırıq (və ya yenisini yaradırıq) ki, agent işləyərkən siyahıda hər şey "Bitdi" görünməsin.
+  // A sub-agent started. If it was newly launched (Agent tool), the agent id is written to its task.
+  // If an agent that ran before was resumed with SendMessage, the Agent tool is not called: we reopen
+  // the old task (or create a new one) so the list doesn't show everything as "Done" while the agent works.
   function subagentStarted(ev, t) {
     if (!ev.agent_type) return;
     const own = (i) => i.project === ev.project && i.agent === ev.agent_type && i.source !== 'user';
@@ -79,7 +79,7 @@ export function createHistory({ file, broadcast }) {
       return;
     }
     if (!ev.agent_id) return;
-    // agentin ilk tapşırığı: əvvəl qeyd etdiyimiz id, yoxsa Claude-un sessiya qovluğundakı meta faylı
+    // the agent's first task: the id we recorded earlier, otherwise the meta file in Claude's session folder
     let first = null;
     try { first = toolUseIdOf(ev.session_id, ev.agent_id); } catch {}
     const known = items.findLast((i) => i.agentId === ev.agent_id) ?? (first ? items.findLast((i) => i.id === first) : null);
@@ -89,13 +89,13 @@ export function createHistory({ file, broadcast }) {
     const text = send && t - send.t < 30000 ? send.message : '';
     lastSend.delete(ev.session_id);
     if (known) {
-      // session: davam etdirən söhbət (agentin transkripti indi orada yazılır)
+      // session: the chat that resumed it (the agent's transcript is now written there)
       update(known.id, { status: 'running', end: undefined, result: undefined, resumed: t, session: ev.session_id ?? known.session });
       return;
     }
     add({
       id: first ?? crypto.randomUUID(), project: ev.project, agent: ev.agent_type, source: ev.owner ?? 'main',
-      title: text ? `Davam: ${text}` : 'Əvvəlki işin davamı', prompt: text || undefined,
+      title: text ? `Continued: ${text}` : 'Continuing earlier work', prompt: text || undefined,
       status: 'running', t, session: ev.session_id, agentId: ev.agent_id, resumed: t,
     });
   }
@@ -105,32 +105,32 @@ export function createHistory({ file, broadcast }) {
     switch (ev.hook) {
       case 'UserPromptSubmit': {
         if (!ev.prompt) return;
-        // arxa planda işləyən sub-agent bitdi: bu sizin yeni tapşırığınız deyil, onun bitmə xəbəridir
+        // a background sub-agent finished: this is not a new task from you, it is its finish notice
         const note = taskNotification(ev.prompt);
         if (note) {
-          // eyni agent davam etdirilə bilər (SendMessage), xəbər bir neçə dəfə gəlir: son vəziyyət yazılır
+          // the same agent can be resumed (SendMessage), so the notice comes several times: the latest state is written
           const patch = { status: note.ok ? 'done' : 'error', end: t, ...(!note.ok && note.summary ? { result: note.summary } : {}) };
           if (note.toolUseId && update(note.toolUseId, patch)) return;
-          // davam etdirilən agentin xəbərində tool-use-id başqa ola bilər: agent id-si (<task-id>) ilə tapırıq
+          // a resumed agent's notice may carry a different tool-use-id: we find it by agent id (<task-id>)
           if (note.taskId) finish((i) => i.agentId === note.taskId, patch);
           return;
         }
         if (/^\s*<agent-message\b/.test(ev.prompt)) return;
-        // sub-agentə paneldən yazdığınız mesaj ötürənin sessiyasından keçir: ötürənin tapşırığı deyil
+        // a message you write to a sub-agent from the panel goes through the sender's session: it is not the sender's task
         if (/^\s*\[(Office relay\b|The user writes to \S+ from the office panel)/.test(ev.prompt)) return;
         add({ id: crypto.randomUUID(), project: ev.project, agent: ev.agent_type ?? 'main', source: 'user', title: ev.prompt, status: 'running', session: ev.session_id, t });
         break;
       }
       case 'Stop':
-        // bu söhbətin göndərdiyi, amma heç başlamayan sub-agent (məs. işə salınma icazə yoxlamasında bloklanıb):
-        // Claude bunun üçün PostToolUse/Failure göndərmir, tapşırıq əbədi "running" qalardı
+        // a sub-agent this chat sent but that never started (e.g. blocked by the launch permission check):
+        // Claude sends no PostToolUse/Failure for it, so the task would stay "running" forever
         for (const i of items.filter((x) => x.status === 'running' && x.launched === false && x.session === ev.session_id)) {
-          Object.assign(i, { status: 'error', result: 'Başlamadı: işə salınma bloklandı', end: t });
+          Object.assign(i, { status: 'error', result: 'Did not start: launch was blocked', end: t });
           publish(i);
         }
         finish((i) => i.source === 'user' && i.session === ev.session_id, { status: ev.stopped ? 'stopped' : 'done', result: ev.result, end: t });
-        // dayandırılan sessiyanın işə saldığı sub-agent tapşırıqları da bitmiş sayılır
-        // (spare: yalnız cavab dayandırılıb, köməkçilər işləyir — onların tapşırıqları açıq qalır)
+        // sub-agent tasks launched by the stopped session also count as finished
+        // (spare: only the reply was stopped, the helpers keep working — their tasks stay open)
         if (ev.stopped && !ev.spare) finish((i) => i.project === ev.project && i.source !== 'user' && i.source === (ev.agent_type ?? 'main'), { status: 'stopped', end: t });
         break;
       case 'PreToolUse':
@@ -142,11 +142,11 @@ export function createHistory({ file, broadcast }) {
         if (!isAgentTool(ev) || !ev.input?.subagent_type) return;
         add({
           id: ev.tool_use_id ?? crypto.randomUUID(), project: ev.project, agent: ev.input.subagent_type,
-          source: ev.agent_type ?? 'main', title: ev.input.description || ev.input.prompt || 'Tapşırıq',
+          source: ev.agent_type ?? 'main', title: ev.input.description || ev.input.prompt || 'Task',
           prompt: ev.input.prompt, status: 'running', t,
-          // söhbəti ötürənin sessiyasındadır (agentlog.mjs onu oradan oxuyur)
+          // its chat lives in the sender's session (agentlog.mjs reads it from there)
           session: ev.session_id,
-          launched: false, // PostToolUse/SubagentStart gələndə true olur
+          launched: false, // becomes true when PostToolUse/SubagentStart arrives
         });
         break;
       case 'SubagentStart':
@@ -162,7 +162,7 @@ export function createHistory({ file, broadcast }) {
       }
       case 'PostToolUse':
         if (isAgentTool(ev) && ev.tool_use_id) update(ev.tool_use_id, { launched: true }, (i) => i.launched === false);
-        // arxa plan agenti hələ işləyir: bitməsini <task-notification> və ya SubagentStop bildirir
+        // a background agent is still working: <task-notification> or SubagentStop reports when it finishes
         if (isAgentTool(ev) && ev.tool_use_id && !ev.async) finish((i) => i.id === ev.tool_use_id, { status: 'done', end: t });
         break;
       case 'PostToolUseFailure':

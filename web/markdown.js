@@ -1,14 +1,14 @@
-// Agentlərin cavablarını (markdown) oxunaqlı göstərir: başlıqlar, qalın/kursiv, `kod`, kod blokları,
-// siyahılar, cədvəllər, sitatlar, linklər.
-// Təhlükəsizlik: mətn ƏVVƏLCƏ tam escape olunur, sonra yalnız bizim öz teqlərimiz əlavə edilir.
-// Linklər yalnız http/https ola bilər və yeni pəncərədə açılır. Agentin mətnindəki HTML heç vaxt icra olunmur.
+// Renders agent replies (markdown) in a readable way: headings, bold/italic, `code`, code blocks,
+// lists, tables, quotes, links.
+// Safety: the text is FIRST fully escaped, then only our own tags are added.
+// Links can only be http/https and open in a new window. HTML in the agent's text is never executed.
 
 const esc = (s) => s
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function inline(text) {
-  // `kod` hissələri əvvəlcə çıxarılır ki, içindəki * və [ ] toxunulmasın
+  // `code` parts are pulled out first so the * and [ ] inside them are left alone
   const codes = [];
   let s = text.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   s = esc(s);
@@ -23,7 +23,7 @@ const LIST = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => inline(c.trim().replace(/\\\|/g, '|')));
 
-/** Markdown → təhlükəsiz HTML sətri (yalnız bizim teqlər). */
+/** Markdown → safe HTML string (only our own tags). */
 export function renderMarkdown(text) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
@@ -33,7 +33,7 @@ export function renderMarkdown(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // kod bloku
+    // code block
     const fence = /^\s*(```|~~~)/.exec(line);
     if (fence) {
       flush();
@@ -44,14 +44,14 @@ export function renderMarkdown(text) {
     }
     if (!line.trim()) { flush(); continue; }
 
-    // başlıq
+    // heading
     const h = /^\s*(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (h) { flush(); const n = Math.min(h[1].length + 2, 6); out.push(`<h${n}>${inline(h[2])}</h${n}>`); continue; }
 
-    // xətt
+    // horizontal rule
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); out.push('<hr>'); continue; }
 
-    // cədvəl: | a | b | + ayırıcı sətir
+    // table: | a | b | + separator line
     if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
       flush();
       const head = cells(line);
@@ -63,7 +63,7 @@ export function renderMarkdown(text) {
       continue;
     }
 
-    // sitat
+    // quote
     if (/^\s*>/.test(line)) {
       flush();
       const q = [];
@@ -73,7 +73,7 @@ export function renderMarkdown(text) {
       continue;
     }
 
-    // siyahı: hər bənd öz işarəsi (•, 1.) və girintisi ilə; davam sətirləri və girintili kod bloku bəndə qoşulur
+    // list: each item keeps its own marker (•, 1.) and indent; continuation lines and indented code blocks join the item
     if (LIST.test(line)) {
       flush();
       const items = [];
@@ -84,7 +84,7 @@ export function renderMarkdown(text) {
           const depth = Math.min(Math.floor(m[1].replace(/\t/g, '  ').length / 2), 4);
           items.push({ depth, mark: /\d/.test(m[2]) ? esc(m[2]) : '•', text: [m[3]] });
         } else if (f) {
-          // bəndin içindəki kod bloku: bəndin girintisi kod sətirlərindən çıxarılır
+          // code block inside an item: the item's indent is removed from the code lines
           const code = [];
           for (i++; i < lines.length && !lines[i].trim().startsWith(f[2]); i++) {
             code.push(lines[i].startsWith(f[1]) ? lines[i].slice(f[1].length) : lines[i].trimStart());
@@ -109,7 +109,7 @@ export function renderMarkdown(text) {
   return out.join('');
 }
 
-/** Hazır element: <div class="md">…</div> */
+/** Ready element: <div class="md">…</div> */
 export function markdownEl(text, cls = '') {
   const d = document.createElement('div');
   d.className = `md ${cls}`.trim();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Claude Code hər hadisədə bu skripti çağırır (stdin-də JSON).
-// Hadisənin qısa versiyasını lokal ofis serverinə göndərir.
-// Heç vaxt xəta ilə bitmir və ~0.8 saniyədən çox gözləmir, Claude-u yavaşlatmır.
+// Claude Code calls this script on every event (JSON on stdin).
+// It sends a short version of the event to the local office server.
+// It never exits with an error and never waits more than ~0.8 seconds, so it does not slow Claude down.
 import { HOST, PORT, readToken, trim } from './lib.mjs';
 
 const slimInput = (input) => {
@@ -11,9 +11,9 @@ const slimInput = (input) => {
     if (typeof input[k] === 'string') out[k] = trim(input[k], 160);
   }
   if (typeof input.command === 'string') out.command = trim(input.command, 120);
-  // agentə verilən tapşırığın mətni (agentin tapşırıq tarixçəsi üçün)
+  // text of the task given to the agent (for the agent's task history)
   if (typeof input.prompt === 'string') out.prompt = trim(input.prompt, 400);
-  // SendMessage: işləmiş agenti davam etdirmək (kimə və nə yazılıb) — tapşırıq siyahısında görünsün deyə
+  // SendMessage: continuing an agent that already ran (to whom and what was written) — so it shows in the task list
   if (typeof input.to === 'string') out.to = trim(input.to, 80);
   if (typeof input.message === 'string') out.message = trim(input.message, 400);
   else if (typeof input.summary === 'string') out.message = trim(input.summary, 400);
@@ -27,7 +27,7 @@ process.stdin.on('end', async () => {
     const token = readToken();
     if (!token) return;
     const e = JSON.parse(raw);
-    // Debug: MY_OFFICE_DEBUG_FILE=/yol/fayl verilsə, Claude-un göndərdiyi sahələrin adlarını yazır
+    // Debug: if MY_OFFICE_DEBUG_FILE=/path/file is set, writes the names of the fields Claude sends
     if (process.env.MY_OFFICE_DEBUG_FILE) {
       const { appendFileSync } = await import('node:fs');
       appendFileSync(process.env.MY_OFFICE_DEBUG_FILE, JSON.stringify({
@@ -37,21 +37,21 @@ process.stdin.on('end', async () => {
     const ev = {
       hook: e.hook_event_name,
       tool: e.tool_name,
-      tool_use_id: e.tool_use_id, // icazə sorğusunu düzgün agentə bağlamaq üçün
+      tool_use_id: e.tool_use_id, // to tie the permission request to the right agent
       input: slimInput(e.tool_input),
-      // sub-agentin bitmə xəbərində səbəb (<summary>) sonda gəlir: onu kəsməmək üçün daha uzun saxlayırıq
+      // in a sub-agent's finish notice the reason (<summary>) comes last: we keep it longer so it is not cut off
     prompt: trim(e.prompt, /^\s*<task-notification\b/.test(e.prompt ?? '') ? 3000 : 400),
-      // tapşırığın nəticəsi: agentin/Rəhbərin son cavabı (tarixçədə göstərilir)
+      // result of the task: the agent's/Boss's last answer (shown in the history)
       result: trim(e.last_assistant_message, 800),
       error: trim(typeof e.error === 'string' ? e.error : undefined, 200),
       session_id: e.session_id,
       agent_id: e.agent_id,
       agent_type: e.agent_type,
-      permission_mode: e.permission_mode, // "plan" olanda komanda iclas otağına toplaşır
+      permission_mode: e.permission_mode, // when "plan", the team gathers in the meeting room
       cwd: e.cwd,
     };
-    // Arxa planda (background) işə salınan sub-agent: PostToolUse dərhal gəlir, iş isə davam edir.
-    // Bitəndə sessiyaya <task-notification> gəlir (UserPromptSubmit kimi).
+    // Sub-agent started in the background: PostToolUse arrives at once, while the work goes on.
+    // When it finishes, a <task-notification> arrives in the session (as UserPromptSubmit).
     if (e.hook_event_name === 'PostToolUse' && (e.tool_name === 'Agent' || e.tool_name === 'Task')) {
       ev.async = e.tool_response?.status === 'async_launched' || e.tool_input?.run_in_background === true;
     }
@@ -62,7 +62,7 @@ process.stdin.on('end', async () => {
       signal: AbortSignal.timeout(800),
     });
   } catch {
-    // ofis bağlıdır və ya giriş pozulub: Claude işinə davam edir
+    // office is closed or the input is broken: Claude carries on with its work
   } finally {
     process.exit(0);
   }

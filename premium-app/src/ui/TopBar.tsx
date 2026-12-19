@@ -5,9 +5,9 @@ import { useOffice, type CameraPreset } from '../store/useOffice';
 import { SHOTS } from '../scene/shots';
 import { OrgMapButton } from './OrgMap';
 
-const PRESET_LABEL: Record<CameraPreset, string> = { overview: 'Overview', workspace: 'Workspace', meeting: 'Meeting room', manager: personOf(LEAD)?.name ?? 'Rəhbər', lounge: 'Rest room', kitchen: 'Kitchen',
+const PRESET_LABEL: Record<CameraPreset, string> = { overview: 'Overview', workspace: 'Workspace', meeting: 'Meeting room', manager: personOf(LEAD)?.name ?? 'Boss', lounge: 'Rest room', kitchen: 'Kitchen',
   // My Office: the old Cyber Security view looks at the first project's team room (no tab: the Workspace view shows it)
-  security: office().projects[0]?.room ?? 'Komanda' };
+  security: office().projects[0]?.room ?? 'Team' };
 // My Office: one Workspace tab; the project rooms are inside it
 const TAB_ORDER: CameraPreset[] = ['overview', 'workspace', 'meeting', 'manager', 'lounge', 'kitchen'];
 
@@ -41,7 +41,7 @@ function Settings() {
                 </button>
               </>
             )}
-            <label className="mb-2 flex cursor-pointer items-center justify-between" title="Kölgələnmə (AO) və parıltı (bloom) sönür, 1× piksel, 30 kadr/san. Noutbuku az qızdırır.">
+            <label className="mb-2 flex cursor-pointer items-center justify-between" title="Turns off shading (AO) and glow (bloom); 1× pixels, 30 frames/s. Keeps the laptop cooler.">
               <span>Light graphics (cooler, saves battery)</span>
               <input type="checkbox" checked={s.lite} onChange={(e) => s.setLite(e.target.checked)} />
             </label>

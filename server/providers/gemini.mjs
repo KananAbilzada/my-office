@@ -1,14 +1,14 @@
-// Gemini: Google-un rəsmi Antigravity CLI-ı (agy), Agent Client Protocol (ACP) ilə — https://antigravity.google/docs/cli/acp
+// Gemini: Google's official Antigravity CLI (agy), over the Agent Client Protocol (ACP) — https://antigravity.google/docs/cli/acp
 //
-// Claude-da ofis Claude Code-u, ChatGPT-də Codex-i işlətdiyi kimi, burada Google-un öz agy-sini işlədir. Siz Google
-// hesabınızla daxil olursunuz ("Continue with Google"), xərc Google AI planınızın (Free, Pro, Ultra) limitindən çıxır.
-// Google bunu icazəli sayır: dəyişdirilməmiş agy-ni ACP ilə başqa proqramdan işlətmək (antigravity.google/docs/faq).
+// Just as the office runs Claude Code for Claude and Codex for ChatGPT, here it runs Google's own agy. You sign in
+// with your Google account ("Continue with Google"), usage counts against your Google AI plan's limits (Free, Pro, Ultra).
+// Google allows this: running unmodified agy from another program over ACP (antigravity.google/docs/faq).
 //
-// - Quraşdırma yalnız istifadəçi istəyəndə olur (install()): Google-un öz serverindən, SHA-512 yoxlanılır,
-//   .runtime/gemini/bin/agy-yə qoyulur (shell faylları və PATH-a toxunulmur).
-// - Giriş agy-nin özündədir (macOS Keychain, ~/.gemini): bu kompüterdə agy işlədən hər proqram eyni hesabı görür.
-// - Kompüterin mühit dəyişənləri (API açarları) ötürülmür, yalnız adi olanlar (PATH, HOME...).
-// - Hadisələri Claude Agent SDK formasına çevirir ki, tasks.mjs hər AI ilə eyni kodla işləsin.
+// - Installed only when the user asks (install()): from Google's own server, SHA-512 checked,
+//   placed in .runtime/gemini/bin/agy (shell files and PATH are not touched).
+// - Sign-in lives in agy itself (macOS Keychain, ~/.gemini): every program running agy on this computer sees the same account.
+// - The computer's environment variables (API keys) are not passed on, only the usual ones (PATH, HOME...).
+// - Converts events to the Claude Agent SDK format so tasks.mjs works with every AI using the same code.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -17,10 +17,10 @@ import { spawn, execFile } from 'node:child_process';
 import { HOST, PORT, RUNTIME } from '../lib.mjs';
 import { registerTools, unregisterTools } from './officemcp.mjs';
 
-export const PREFIX = 'gemini/'; // model id-si: "gemini/gemini-4-neon"
+export const PREFIX = 'gemini/'; // model id: "gemini/gemini-4-neon"
 const BASE = path.join(RUNTIME, 'gemini');
 const CHATS = path.join(BASE, 'chats');
-// MY_OFFICE_AGY_BIN: yoxlama üçün (giriş olmadan ofisin bu hissəsini sınamaq)
+// MY_OFFICE_AGY_BIN: for testing (to try this part of the office without signing in)
 const BIN = process.env.MY_OFFICE_AGY_BIN || path.join(BASE, 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy');
 const MANIFESTS = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests';
 
@@ -30,23 +30,23 @@ const plainError = (message) => Object.assign(new Error(message), { plain: true 
 const run = (args, timeout = 30_000) => new Promise((resolve) => execFile(BIN, args, { env: baseEnv(), timeout },
   (e, out, err) => resolve({ code: e ? (e.code ?? 1) : 0, out: String(out ?? ''), err: String(err ?? '') })));
 
-// ---------- quraşdırma (Google-un install.sh-inin etdiyi kimi, amma shell ayarlarına toxunmadan) ----------
+// ---------- install (as Google's install.sh does, but without touching shell settings) ----------
 const installed = () => fs.existsSync(BIN);
 let installing = null;
 function platform() {
   const arch = { x64: 'amd64', arm64: 'arm64' }[process.arch];
-  if (!arch || !['darwin', 'linux'].includes(process.platform)) throw plainError('Gemini (Antigravity CLI) hələ yalnız macOS və Linux-da qoşulur');
+  if (!arch || !['darwin', 'linux'].includes(process.platform)) throw plainError('Gemini (Antigravity CLI) can only be connected on macOS and Linux for now');
   return `${process.platform}_${arch}`;
 }
 function install() {
   if (installed()) return Promise.resolve();
   return (installing ??= (async () => {
     const manifest = await (await fetch(`${MANIFESTS}/${platform()}.json`)).json();
-    if (!manifest?.url || !manifest?.sha512) throw new Error('Antigravity CLI-ın buraxılış məlumatı oxunmadı');
+    if (!manifest?.url || !manifest?.sha512) throw new Error('Could not read the Antigravity CLI release info');
     const res = await fetch(manifest.url);
-    if (!res.ok) throw new Error(`Antigravity CLI yüklənmədi (HTTP ${res.status})`);
+    if (!res.ok) throw new Error(`Antigravity CLI download failed (HTTP ${res.status})`);
     const data = Buffer.from(await res.arrayBuffer());
-    if (crypto.createHash('sha512').update(data).digest('hex') !== manifest.sha512) throw new Error('Yüklənən faylın SHA-512-si uyğun gəlmir: quraşdırma dayandırıldı');
+    if (crypto.createHash('sha512').update(data).digest('hex') !== manifest.sha512) throw new Error('The downloaded file\'s SHA-512 does not match: install stopped');
     const dl = path.join(BASE, 'download');
     fs.mkdirSync(dl, { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.dirname(BIN), { recursive: true, mode: 0o700 });
@@ -63,15 +63,15 @@ function install() {
   })().finally(() => { installing = null; }));
 }
 
-// ---------- agy acp (bir proses, bütün söhbətlər) ----------
+// ---------- agy acp (one process, all chats) ----------
 let server = null;   // { child, call(method, params), notify(method, params), reply, ready }
 let starting = null;
-const live = new Map(); // sessiya id → Query
+const live = new Map(); // session id → Query
 
 function ensure() {
   if (server?.ready) return Promise.resolve(server);
   return (starting ??= (async () => {
-    if (!installed()) throw plainError('Gemini qoşulmayıb: ofisin ayarlarında “AI hesabları” → “Gemini-yə daxil ol”');
+    if (!installed()) throw plainError('Gemini is not connected: in the office settings, “AI accounts” → “Sign in to Gemini”');
     fs.mkdirSync(BASE, { recursive: true, mode: 0o700 });
     const child = spawn(BIN, ['acp', '--disable-telemetry'], { cwd: BASE, stdio: ['pipe', 'pipe', 'pipe'], env: baseEnv() });
     const pending = new Map();
@@ -80,7 +80,7 @@ function ensure() {
     const me = {
       child, ready: false,
       call: (method, params = {}) => new Promise((resolve, reject) => {
-        if (dead) return reject(new Error('Gemini bağlandı'));
+        if (dead) return reject(new Error('Gemini disconnected'));
         const id = ++next;
         pending.set(id, { resolve, reject, method });
         write({ id, method, params });
@@ -90,7 +90,7 @@ function ensure() {
       fail: (id, message) => write({ id, error: { code: -32603, message } }),
     };
     child.stdin.on('error', () => {});
-    child.stderr.on('data', () => {}); // agy öz jurnalını stderr-ə yazır
+    child.stderr.on('data', () => {}); // agy writes its own log to stderr
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let m;
       try { m = JSON.parse(line); } catch { return; }
@@ -98,24 +98,24 @@ function ensure() {
         const p = pending.get(m.id);
         if (!p) return;
         pending.delete(m.id);
-        if (m.error) p.reject(Object.assign(new Error(m.error.message ?? `${p.method} alınmadı`), { code: m.error.code, data: m.error.data }));
+        if (m.error) p.reject(Object.assign(new Error(m.error.message ?? `${p.method} failed`), { code: m.error.code, data: m.error.data }));
         else p.resolve(m.result);
       } else if (m.method && m.id != null) {
         const q = live.get(m.params?.sessionId);
         if (!q) {
-          // söhbət artıq bağlıdır: icazə verilmir
+          // the chat is already closed: permission is not given
           if (m.method === 'session/request_permission') me.reply(m.id, { outcome: { outcome: 'cancelled' } });
-          else me.fail(m.id, 'söhbət bağlıdır');
+          else me.fail(m.id, 'the chat is closed');
         } else q.request(m).catch((e) => me.fail(m.id, e.message));
       } else if (m.method === 'session/update') live.get(m.params?.sessionId)?.update(m.params.update ?? {});
     });
     const gone = () => {
       if (dead) return;
       dead = true;
-      for (const p of pending.values()) p.reject(new Error('Gemini bağlandı'));
+      for (const p of pending.values()) p.reject(new Error('Gemini disconnected'));
       pending.clear();
       if (server === me) server = null;
-      for (const q of [...live.values()]) q.lost('Gemini (Antigravity CLI) bağlandı');
+      for (const q of [...live.values()]) q.lost('Gemini (Antigravity CLI) disconnected');
     };
     child.on('error', gone);
     child.on('exit', gone);
@@ -129,8 +129,8 @@ function ensure() {
 }
 process.on('exit', () => { try { server?.child.kill(); } catch {} });
 
-// ---------- hesab ----------
-// "agy login --status" hesabı deyir (agy-nin öz yerli girişi); planı sessiya açılanda agy özü bildirir
+// ---------- account ----------
+// "agy login --status" reports the account (agy's own local sign-in); agy reports the plan itself when a session opens
 const TIER = path.join(BASE, 'plan.json');
 const readTier = () => { try { return JSON.parse(fs.readFileSync(TIER, 'utf8')); } catch { return null; } };
 function saveTier(email, plan) {
@@ -142,7 +142,7 @@ async function account() {
   if (!installed()) return null;
   if (accountCache && Date.now() - accountCache.t < 30_000) return accountCache.value;
   const r = await run(['login', '--status']);
-  const email = r.code === 0 ? (/Signed in as (\S+)/.exec(r.out + r.err)?.[1] ?? 'daxil olunub') : null;
+  const email = r.code === 0 ? (/Signed in as (\S+)/.exec(r.out + r.err)?.[1] ?? 'signed in') : null;
   const t = readTier();
   const value = email ? { email, plan: t?.email === email ? t.plan : null } : null;
   accountCache = { t: Date.now(), value };
@@ -153,7 +153,7 @@ let login = null; // { child, url, done, error }
 async function startLogin() {
   await install();
   login?.child?.kill();
-  // agy giriş səhifəsini brauzerdə özü açır, cavabı localhost-da özü qəbul edir: parolu yalnız siz yazırsınız
+  // agy opens the sign-in page in the browser itself and receives the answer on localhost itself: only you type the password
   const child = spawn(BIN, ['login'], { env: baseEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
   const me = { child, url: null, done: false, error: null };
   login = me;
@@ -166,13 +166,13 @@ async function startLogin() {
   };
   child.stdout.on('data', read);
   child.stderr.on('data', read);
-  child.on('exit', (code) => { Object.assign(me, { done: true, error: code === 0 ? null : 'giriş alınmadı və ya vaxtı bitdi' }); accountCache = null; });
+  child.on('exit', (code) => { Object.assign(me, { done: true, error: code === 0 ? null : 'sign-in failed or timed out' }); accountCache = null; });
   for (let i = 0; i < 20 && !me.url && !me.done; i++) await new Promise((r) => setTimeout(r, 250));
   return { opened: true, url: me.url };
 }
 
-// ---------- modellər ----------
-// agy hər modeli düşünmə səviyyəsi ilə ayrıca verir (gemini-4-neon-high...): siyahıda əsas model, səviyyə ofisin "effort"-undan
+// ---------- models ----------
+// agy lists each model separately per thinking level (gemini-4-neon-high...): the list shows the base model, the level comes from the office's "effort"
 let modelsCache = null; // { t, list }
 async function models() {
   if (!installed()) return [];
@@ -182,7 +182,7 @@ async function models() {
   const seen = new Map();
   for (const line of r.out.split('\n')) {
     const [id, name] = line.split('\t');
-    if (!id || !name || !/^gemini-/.test(id) || /orchestrator/.test(id)) continue; // Claude/GPT agy-də də var, amma onlar öz hesabı ilə qoşulur
+    if (!id || !name || !/^gemini-/.test(id) || /orchestrator/.test(id)) continue; // Claude/GPT are in agy too, but they connect with their own account
     const base = id.replace(/-(low|medium|high|xhigh)$/, '');
     if (!seen.has(base)) seen.set(base, name.replace(/\s*\([^)]*\)\s*$/, ''));
   }
@@ -191,19 +191,19 @@ async function models() {
   return list;
 }
 
-// ---------- ofisin icazə rejimi → agy ----------
+// ---------- office permission mode → agy ----------
 const MODES = { acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' };
 const LEVEL = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
 const modelId = (m) => (String(m ?? '').startsWith(PREFIX) ? m.slice(PREFIX.length) : null);
 
 function reason(e) {
-  const text = String(e?.message ?? e ?? 'naməlum xəta');
-  if (/quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(text)) return 'Google AI planınızın Gemini limiti doldu: bir az sonra yenə yazın və ya başqa AI seçin';
-  if (e?.code === -32000 || /auth|unauthenticated|\b401\b|sign.?in/i.test(text)) return 'Gemini girişi keçərsizdir: ofisin ayarlarında “AI hesabları” → Gemini-yə yenidən daxil olun';
+  const text = String(e?.message ?? e ?? 'unknown error');
+  if (/quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(text)) return 'Your Google AI plan\'s Gemini limit is reached: write again a bit later or pick another AI';
+  if (e?.code === -32000 || /auth|unauthenticated|\b401\b|sign.?in/i.test(text)) return 'Gemini sign-in is no longer valid: in the office settings, “AI accounts” → sign in to Gemini again';
   return text.slice(0, 300);
 }
 
-// alət adları ofisin tanıdığı adlara (nə dəyişdi kartı, fəaliyyət lenti, icazə pəncərəsi)
+// tool names mapped to the names the office knows (what-changed card, activity feed, permission window)
 const slim = (input) => Object.fromEntries(['file_path', 'path', 'pattern', 'url', 'description', 'command']
   .filter((k) => typeof input?.[k] === 'string').map((k) => [k, input[k].slice(0, 160)]));
 const fileOf = (u) => u.rawInput?.Path ?? u.rawInput?.path ?? u.locations?.[0]?.path ?? null;
@@ -221,7 +221,7 @@ function toolOf(u) {
 }
 const readFile = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
-// ---------- söhbətin mesajları (geri qayıtmaq üçün): agy mesaj id-si vermir, ofis özü yazır ----------
+// ---------- the chat's messages (for going back): agy gives no message ids, the office records them itself ----------
 const chatFile = (sid) => path.join(CHATS, `${String(sid).replace(/[^\w-]/g, '')}.jsonl`);
 function remember(sid, entry) {
   try { fs.mkdirSync(CHATS, { recursive: true, mode: 0o700 }); fs.appendFileSync(chatFile(sid), `${JSON.stringify(entry)}\n`, { mode: 0o600 }); } catch {}
@@ -230,17 +230,17 @@ function transcript(sid) {
   try { return fs.readFileSync(chatFile(sid), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
 }
 
-// ---------- bir söhbətin axını (Claude Agent SDK-nın Query obyekti kimi) ----------
+// ---------- one chat's stream (like the Claude Agent SDK's Query object) ----------
 class Query {
   constructor({ prompt, options }) {
     Object.assign(this, { o: options, cwd: options.cwd, sid: null, out: [], wake: null, done: false, error: null });
-    this.busy = false;            // cavab yazılır
-    this.queue = [];              // cavab bitənə qədər gözləyən mesajlar (agy cavaba mesaj qoşmur)
-    this.text = null;             // { id, parts } — yazılmaqda olan mətn
+    this.busy = false;            // a reply is being written
+    this.queue = [];              // messages waiting for the reply to end (agy doesn't add messages to a running reply)
+    this.text = null;             // { id, parts } — the text being written
     this.last = '';
     this.tools = new Map();       // toolCallId → { started, before }
-    this.asks = new Map();        // sorğu id → AbortController
-    this.carry = null;            // geri qayıdılıb: köhnə söhbətin həmin yerə qədərki mətni
+    this.asks = new Map();        // request id → AbortController
+    this.carry = null;            // went back: the old chat's text up to that point
     this.mcpKey = null;
     this.run(prompt).catch((e) => { this.error = e; this.end(); });
   }
@@ -270,8 +270,8 @@ class Query {
   async open() {
     const o = this.o;
     const s = await ensure();
-    if (!(await account())) throw plainError('Gemini-yə daxil olunmayıb: ofisin ayarlarında (🕸 Xəritə → Siz → Redaktə) “AI hesabları” → “Gemini-yə daxil ol”.');
-    this.boss = typeof o.systemPrompt === 'string'; // ofisin Rəhbəri: fayl və əmr işi yoxdur, yalnız ofis aləti
+    if (!(await account())) throw plainError('Not signed in to Gemini: in the office settings (🕸 Map → You → Edit) “AI accounts” → “Sign in to Gemini”.');
+    this.boss = typeof o.systemPrompt === 'string'; // the office's Boss: no file or command work, only office tools
     const tools = o.officeTools ?? [];
     if (tools.length) this.mcpKey = registerTools(tools);
     const mcpServers = this.mcpKey ? [{ type: 'http', name: 'office', url: `http://${HOST}:${PORT}/mcp/ai/${this.mcpKey}`, headers: [] }] : [];
@@ -285,7 +285,7 @@ class Query {
     } else {
       r = await s.call('session/new', { cwd: this.cwd, mcpServers, ...meta });
       this.sid = r.sessionId;
-      // geri qayıtmaq: agy sessiyanı ortadan bölmür. Yeni sessiya açılır, həmin yerə qədərki söhbət mətn kimi verilir
+      // going back: agy can't split a session in the middle. A new session opens and the chat up to that point is given as text
       if (o.resume && o.forkSession) {
         const all = transcript(o.resume);
         const at = o.resumeSessionAt ? all.findIndex((x) => x.uuid === o.resumeSessionAt) : all.length - 1;
@@ -312,7 +312,7 @@ class Query {
       if (this.busy) this.queue.push(m);
       else this.send(m);
     }
-    // giriş axını bağlandı: cavab bitibsə söhbəti buraxırıq, bitməyibsə sonunu gözləyirik
+    // the input stream closed: if the reply is done we release the chat, if not we wait for it to finish
     this.closing = true;
     if (!this.busy && !this.queue.length) this.end();
   }
@@ -342,8 +342,8 @@ class Query {
     try {
       const r = await s.call('session/prompt', { sessionId: this.sid, prompt });
       subtype = r?.stopReason === 'cancelled' ? 'interrupted'
-        : r?.stopReason === 'max_tokens' ? 'cavab modelin limitinə çatıb yarımçıq qaldı'
-          : r?.stopReason === 'refusal' ? 'Gemini bu sorğuya cavab verməkdən imtina etdi' : 'success';
+        : r?.stopReason === 'max_tokens' ? 'the reply hit the model\'s limit and was cut off'
+          : r?.stopReason === 'refusal' ? 'Gemini refused to answer this request' : 'success';
     } catch (e) {
       if (this.done) return;
       subtype = reason(e);
@@ -357,8 +357,8 @@ class Query {
     if (this.closing) this.end();
   }
 
-  // yazılan mətn parça-parça gəlir: başqa hadisə gələndə və ya cavab bitəndə bir mesaj kimi verilir
-  // (message.id verilmir: ofisin /goal qoruyucusu ardıcıl mətn mesajlarını Claude-un goal dövrəsi kimi sayır)
+  // the text arrives in pieces: it is sent as one message when another event comes or the reply ends
+  // (no message.id: the office's /goal guard counts consecutive text messages as Claude's goal loop)
   flush() {
     const t = this.text;
     this.text = null;
@@ -379,7 +379,7 @@ class Query {
         return;
       }
       case 'usage_update':
-        // söhbətin modeldə tutduğu yer (kontekst sayğacı üçün)
+        // how much of the model's context the chat uses (for the context counter)
         if (typeof u.used === 'number') this.emit({ type: 'assistant', message: { content: [], usage: { input_tokens: u.used, cache_read_input_tokens: 0 } } });
         return;
       case 'tool_call':
@@ -401,7 +401,7 @@ class Query {
     const tool = toolOf(u);
     if (!t.started && u.status !== 'completed' && u.status !== 'failed') {
       t.started = true;
-      // fayl dəyişməmişdən əvvəlki məzmun (nə dəyişdi kartı üçün)
+      // the file's content before the change (for the what-changed card)
       if (u.kind === 'edit') { const f = fileOf(u); if (f) t.before = { file: f, text: readFile(f) }; }
       this.hook('PreToolUse', { tool: tool.name, tool_use_id: id, input: tool.input });
     }
@@ -426,10 +426,10 @@ class Query {
     this.hook(failed ? 'PostToolUseFailure' : 'PostToolUse', { tool: tool.name, tool_use_id: id, input: tool.input });
   }
 
-  // ---------- icazə (agy soruşur → ofisin icazə pəncərəsi) ----------
+  // ---------- permissions (agy asks → the office's permission window) ----------
   async request(m) {
     const s = server;
-    if (m.method !== 'session/request_permission') return s?.fail(m.id, `ofis bu sorğunu tanımır: ${m.method}`);
+    if (m.method !== 'session/request_permission') return s?.fail(m.id, `the office doesn't recognize this request: ${m.method}`);
     const p = m.params ?? {};
     const options = p.options ?? [];
     const pick = (kinds) => options.find((x) => kinds.includes(x.kind))?.optionId;
@@ -439,9 +439,9 @@ class Query {
     };
     const tc = p.toolCall ?? {};
     const tool = toolOf({ ...tc, rawInput: tc.rawInput ?? tc.args });
-    // ofisin öz alətləri (assign_task, ask_teammate) Claude-da da soruşulmadan işləyir
+    // the office's own tools (assign_task, ask_teammate) run without asking in Claude too
     if (tool.office) return answer(true);
-    if (this.boss) return answer(false); // Rəhbər faylla və əmrlə işləmir
+    if (this.boss) return answer(false); // the Boss doesn't work with files or commands
     this.flush();
     const id = String(m.id);
     const ac = new AbortController();
@@ -451,7 +451,7 @@ class Query {
     return answer(r.behavior === 'allow');
   }
 
-  // ---------- idarə ----------
+  // ---------- control ----------
   async interrupt() {
     if (this.sid && this.busy && server) server.notify('session/cancel', { sessionId: this.sid });
     const cancelled = this.queue.map((m) => m.uuid);
@@ -474,9 +474,9 @@ export const gemini = {
   async sessionMessages(sid) {
     return transcript(sid).map((x) => ({ type: x.role, uuid: x.uuid, parent_tool_use_id: null, message: { content: x.text } }));
   },
-  async rewindFiles() { return { canRewind: false, error: 'Gemini söhbətlərində fayllar geri qaytarılmır (yalnız söhbət)' }; },
+  async rewindFiles() { return { canRewind: false, error: 'Files can\'t be rewound in Gemini chats (only the chat)' }; },
 
-  // ---------- qoşulma, hesab, modellər (panel və Xəritə) ----------
+  // ---------- connecting, account, models (panel and Map) ----------
   installed,
   async connect() { await install(); return models(); },
   stop() { const s = server; server = null; s?.child.kill(); login?.child?.kill(); },

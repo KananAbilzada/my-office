@@ -1,8 +1,8 @@
-// Tapşırıq paneli, işçinin tapşırıq tarixçəsi, icazə və sual kartları.
-// Görünüşdən asılı deyil: insanlarla yalnız person.attachCard() və person.say() ilə danışır.
+// Task panel, a worker's task history, permission and question cards.
+// Independent of the view: talks to people only through person.attachCard() and person.say().
 //
-// Hər işçinin öz paneli var: Rəhbərə klik → Rəhbərin söhbəti, agentə klik → tapşırıq birbaşa həmin agentə.
-// İşçinin bir neçə söhbəti ola bilər (panelin yuxarısında siyahı): "＋ Yeni söhbət" köhnəni silmir.
+// Each worker has their own panel: click the Boss → the Boss's chat, click an agent → the task goes straight to that agent.
+// A worker can have several chats (list at the top of the panel): "＋ New chat" does not delete the old one.
 
 import { markdownEl } from './markdown.js';
 
@@ -14,11 +14,11 @@ const el = (tag, cls, text) => {
   return e;
 };
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
-const OFFICE = 'office'; // Rəhbərin "layihəsi" (server/office.mjs OFFICE_ID)
-// bir işçinin bir neçə söhbəti ola bilər (hər birinin öz Claude sessiyası): "layihə:agent#söhbət"
+const OFFICE = 'office'; // the Boss's "project" (server/office.mjs OFFICE_ID)
+// a worker can have several chats (each with its own Claude session): "project:agent#chat"
 const convKey = (project, agent, conv) => `${keyOf(project, agent)}#${conv}`;
-const clock = (t) => new Date(t).toLocaleString('az', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-// mesajın vaxtı (Claude app-dakı kimi): bu gün yalnız saat, köhnə mesajda tarix də; üzərinə gələndə tam tarix
+const clock = (t) => new Date(t).toLocaleString('en-US', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+// message time (like in the Claude app): today only the time, older messages also show the date; full date on hover
 const msgTime = (t) => {
   if (!t) return null;
   const d = new Date(t);
@@ -27,11 +27,11 @@ const msgTime = (t) => {
   const now = new Date();
   const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   const day = d.toDateString() === now.toDateString() ? ''
-    : d.toDateString() === yest.toDateString() ? 'dünən '
+    : d.toDateString() === yest.toDateString() ? 'yesterday '
     : `${p2(d.getDate())}.${p2(d.getMonth() + 1)}${d.getFullYear() !== now.getFullYear() ? `.${d.getFullYear()}` : ''} `;
   const e = el('time', 'tp-time', `${day}${hm}`);
   e.dateTime = d.toISOString();
-  e.title = d.toLocaleString('az', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  e.title = d.toLocaleString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   return e;
 };
 const withTime = (li, t) => { const e = msgTime(t); if (e) li.append(e); return li; };
@@ -43,25 +43,25 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `Xəta ${r.status}`);
+  if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
   return data;
 }
 
-// ---------- bildiriş səsi ----------
-// Fayl lazım deyil: WebAudio ilə qısa "ding-dong". Brauzer səsi yalnız istifadəçi səhifəyə toxunandan sonra
-// buraxır, ona görə AudioContext ilk klikdə/düymədə açılır.
+// ---------- notification sound ----------
+// No file needed: a short "ding-dong" with WebAudio. The browser only allows sound after the user has interacted
+// with the page, so the AudioContext is opened on the first click/key press.
 let audio = null;
 const unlockAudio = () => {
   try {
     audio ??= new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === 'suspended') audio.resume();
-  } catch { /* səs yoxdur */ }
+  } catch { /* no sound */ }
 };
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
 
 function chime(kind) {
   if (!audio || audio.state !== 'running') return;
-  // sual: yuxarı qalxan iki not; icazə: bir az aşağı, eyni not iki dəfə
+  // question: two rising notes; permission: a bit lower, the same note twice
   const notes = kind === 'question' ? [880, 1318.5] : [740, 740];
   const t0 = audio.currentTime + 0.01;
   notes.forEach((f, i) => {
@@ -80,14 +80,14 @@ function chime(kind) {
 }
 
 export function createTaskUI({ findPerson }) {
-  const chats = {};       // "layihə:agent#söhbət" → mesajlar
-  const states = {};      // "layihə:agent#söhbət" → { conv, title, created, t, running, hasSession, mode }
+  const chats = {};       // "project:agent#chat" → messages
+  const states = {};      // "project:agent#chat" → { conv, title, created, t, running, hasSession, mode }
   const asks = new Map(); // id → { req, cards: [] }
-  let history = [];       // bütün işçilərin tapşırıqları
-  let open = null;        // { project, agent, conv } (conv yoxdursa: hələ söhbət yoxdur, ilk mesaj onu açır)
-  // Rəhbərin sub-agent kimi ötürdüyü tapşırıq işçinin öz söhbətində deyil, ötürənin sessiyasında gedir.
-  // İşçinin öz söhbəti yoxdursa, panel onun son belə tapşırığının söhbətini göstərir (Tapşırıqlar → "Söhbətə bax" ilə istənilənini).
-  let viewTask = null;    // Söhbət bölməsində göstərilən ötürülmüş tapşırıq (history id)
+  let history = [];       // tasks of all workers
+  let open = null;        // { project, agent, conv } (no conv: no chat yet, the first message opens one)
+  // A task the Boss hands off as a sub-agent runs in the sender's session, not in the worker's own chat.
+  // If the worker has no chat of their own, the panel shows the chat of their latest such task (any of them via Tasks → "View chat").
+  let viewTask = null;    // handed-off task shown in the Chat tab (history id)
   const logs = {};        // history id → { stamp, at, loading, found, messages, error }
   let tab = 'chat';
 
@@ -100,9 +100,9 @@ export function createTaskUI({ findPerson }) {
     convs: $('tpConvs'), portal: $('tpPortal'),
   };
 
-  // ---------- panelin eni ----------
-  // Sol kənarı dartıb eni dəyişmək olar (yadda qalır). ⤢ düyməsi geniş/dar arasında keçir.
-  // Siz eni özünüz seçməmisinizsə, cavab gələndə panel oxumaq üçün özü genişlənir.
+  // ---------- panel width ----------
+  // Drag the left edge to change the width (it is remembered). The ⤢ button toggles wide/narrow.
+  // If you haven't picked a width yourself, the panel widens on its own when a reply arrives, for easier reading.
   const NARROW = 380, WIDE = 680, MIN = 320;
   const WIDTH_KEY = 'office-panel-width';
   const maxWidth = () => Math.max(MIN, window.innerWidth - 32);
@@ -116,7 +116,7 @@ export function createTaskUI({ findPerson }) {
   if (savedWidth()) setWidth(savedWidth(), false);
 
   const grip = el('div', 'tp-grip');
-  grip.title = 'Dartın: panelin enini dəyişin (iki klik: geniş/dar)';
+  grip.title = 'Drag to resize the panel (double-click: wide/narrow)';
   ui.panel.append(grip);
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -132,19 +132,19 @@ export function createTaskUI({ findPerson }) {
   grip.addEventListener('dblclick', toggleWide);
   const widen = el('button', 'tp-icon tp-widen', '⤢');
   widen.type = 'button';
-  widen.title = 'Paneli genişləndir / daralt';
+  widen.title = 'Widen / narrow the panel';
   widen.onclick = toggleWide;
   ui.close.before(widen);
   window.addEventListener('resize', () => { if (width() > maxWidth()) setWidth(maxWidth(), false); });
 
-  // ChatGPT (server/providers/codex.mjs, "chatgpt/<model>") və Gemini (gemini.mjs, "gemini/<model>"): siyahı yalnız daxil olunanda dolur
+  // ChatGPT (server/providers/codex.mjs, "chatgpt/<model>") and Gemini (gemini.mjs, "gemini/<model>"): the list fills only after sign-in
   let aiModels = [], ais = [], modelOpts = '';
   const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
   api('/api/ai', {}).then(setAi).catch(() => {});
-  // “＋ AI qoş…” pəncərəsi bağlananda (premium-app/src/ui/OrgMap.tsx → AccountsPanel) yeni modellər siyahıya düşür
+  // when the “＋ Add AI…” window closes (premium-app/src/ui/OrgMap.tsx → AccountsPanel), new models appear in the list
   addEventListener('office:ai-changed', () => api('/api/ai', {}).then(setAi).catch(() => {}));
   const ADD_AI = '+ai';
-  // hələ söhbəti olmayan işçinin AI-ı: panel açılanda soruşulur
+  // AI of a worker with no chat yet: asked for when the panel opens
   const fresh = {};
   const askOwn = (project, agent) => api('/api/ai/own', { project, agent })
     .then((r) => { fresh[keyOf(project, agent)] = r; if (isOpen(project, agent) && !open.conv) renderPanel(); }).catch(() => {});
@@ -156,11 +156,11 @@ export function createTaskUI({ findPerson }) {
   };
 
   // ---------- panel ----------
-  // ---------- söhbətlər ----------
+  // ---------- chats ----------
   const convsOf = (project, agent) => Object.values(states)
     .filter((s) => s.project === project && s.agent === (agent || 'main'))
     .sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
-  const lastSeen = {}; // "layihə:agent" → son baxılan söhbət
+  const lastSeen = {}; // "project:agent" → last viewed chat
   function pickConv(project, agent) {
     const list = convsOf(project, agent);
     const seen = lastSeen[keyOf(project, agent)];
@@ -184,7 +184,7 @@ export function createTaskUI({ findPerson }) {
     open = { project, agent, conv };
     if (conv) lastSeen[keyOf(project, agent)] = conv; else askOwn(project, agent);
     ui.panel.hidden = false;
-    // eni özünüz seçməmisinizsə: oxunacaq cavab varsa geniş, yoxsa dar açılır
+    // if you haven't picked a width: opens wide when there is a reply to read, otherwise narrow
     if (!savedWidth()) setWidth((chats[convKey(project, agent, conv)] ?? []).some((m) => m.role === 'assistant') ? WIDE : NARROW, false);
     renderPanel();
     if (tab === 'chat') ui.input.focus();
@@ -192,23 +192,23 @@ export function createTaskUI({ findPerson }) {
   ui.close.onclick = () => { ui.panel.hidden = true; open = null; };
   for (const b of ui.tabs) b.onclick = () => { tab = b.dataset.tab; renderPanel(); };
 
-  // ---------- şəkillər ----------
-  // Şəkli/faylı yapışdırmaq (Cmd+V), panelə sürüşdürüb atmaq və ya 📎 ilə seçmək olar.
-  // Böyük şəkillər Claude-un limitinə sığsın deyə brauzerdə kiçildilir. Digər fayllar (PDF, mətn, arxiv...)
-  // olduğu kimi gedir: server onları layihənin .claude/uploads/ qovluğuna yazır, yolunu Claude-a deyir.
+  // ---------- images ----------
+  // You can paste an image/file (Cmd+V), drag and drop it onto the panel, or pick it with 📎.
+  // Large images are shrunk in the browser to fit Claude's limit. Other files (PDF, text, archives...)
+  // go as they are: the server writes them to the project's .claude/uploads/ folder and tells Claude the path.
   const MAX_IMAGES = 6;
   const MAX_FILES = 10;
   const MAX_FILE_BYTES = 15 * 1024 * 1024;
-  let attached = []; // şəkil: { media_type, data, thumb } · fayl: { file: true, name, size, data }
+  let attached = []; // image: { media_type, data, thumb } · file: { file: true, name, size, data }
   const strip = el('div', 'tp-attach');
   strip.hidden = true;
   ui.form.before(strip);
 
-  // ---------- yazı qutusunun hündürlüyü ----------
-  // Qutunun üstündəki xətti dartın: yuxarı — böyüyür, aşağı — kiçilir (yadda qalır). İki klik: əvvəlki ölçü.
+  // ---------- input box height ----------
+  // Drag the line above the box: up makes it taller, down makes it shorter (remembered). Double-click: default size.
   const INPUT_KEY = 'office-input-height';
   const inputGrip = el('div', 'tp-input-grip');
-  inputGrip.title = 'Dartın: yazı qutusunu böyüdün / kiçildin (iki klik: standart ölçü)';
+  inputGrip.title = 'Drag to resize the input box (double-click: default size)';
   strip.before(inputGrip);
   const maxInput = () => Math.max(80, Math.round(ui.panel.getBoundingClientRect().height * 0.6));
   function setInputHeight(h, remember) {
@@ -235,7 +235,7 @@ export function createTaskUI({ findPerson }) {
   picker.hidden = true;
   const clip = el('button', 'tp-clip', '📎');
   clip.type = 'button';
-  clip.title = 'Fayl və ya şəkil əlavə et (sürüşdürüb atmaq və Cmd+V da olar)';
+  clip.title = 'Attach a file or image (drag and drop or Cmd+V also work)';
   clip.onclick = () => picker.click();
   ui.form.prepend(clip, picker);
   picker.onchange = () => { addFiles([...picker.files]); picker.value = ''; };
@@ -244,7 +244,7 @@ export function createTaskUI({ findPerson }) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Şəkil açılmadı')); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not open the image')); };
     img.src = url;
   });
   const toBase64 = (blob) => new Promise((resolve) => {
@@ -258,7 +258,7 @@ export function createTaskUI({ findPerson }) {
     cv.width = Math.max(1, Math.round(img.naturalWidth * k));
     cv.height = Math.max(1, Math.round(img.naturalHeight * k));
     const g = cv.getContext('2d');
-    g.fillStyle = '#fff'; // şəffaf PNG JPEG-ə çevriləndə qara olmasın
+    g.fillStyle = '#fff'; // so a transparent PNG doesn't turn black as JPEG
     g.fillRect(0, 0, cv.width, cv.height);
     g.drawImage(img, 0, 0, cv.width, cv.height);
     return cv;
@@ -282,17 +282,17 @@ export function createTaskUI({ findPerson }) {
 
   const count = (isFile) => attached.filter((a) => !!a.file === isFile).length;
   async function asFile(f) {
-    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name}: fayl çox böyükdür (ən çox 15 MB)`);
-    return { file: true, name: f.name || 'fayl', size: f.size, data: await toBase64(f) };
+    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name}: file is too large (max 15 MB)`);
+    return { file: true, name: f.name || 'file', size: f.size, data: await toBase64(f) };
   }
   async function addFiles(files) {
     for (const f of files) {
       try {
-        // şəkil kimi açılmayan şəkil (məs. HEIC) adi fayl kimi gedir
+        // an image that won't open as an image (e.g. HEIC) goes as a regular file
         let item = null;
         if (f.type.startsWith('image/') && count(false) < MAX_IMAGES) item = await prepare(f).catch(() => null);
         if (!item) {
-          if (count(true) >= MAX_FILES) { flash(`Ən çox ${MAX_FILES} fayl əlavə etmək olar`); break; }
+          if (count(true) >= MAX_FILES) { flash(`You can attach up to ${MAX_FILES} files`); break; }
           item = await asFile(f);
         }
         attached.push(item);
@@ -317,7 +317,7 @@ export function createTaskUI({ findPerson }) {
       }
       const x = el('button', null, '×');
       x.type = 'button';
-      x.title = 'Sil';
+      x.title = 'Remove';
       x.onclick = () => { attached.splice(i, 1); renderAttached(); };
       box.append(im, x);
       return box;
@@ -343,11 +343,11 @@ export function createTaskUI({ findPerson }) {
     addFiles(files);
   });
 
-  // ---------- qaralamalar ----------
-  // Hər söhbətin (və ötürülmüş tapşırığın) öz yazı qutusu var: başqa söhbətə keçəndə yazdığınız mətn
-  // və əlavə etdiyiniz şəkillər burada qalır, geri qayıdanda yerinə qoyulur.
-  const drafts = new Map(); // açar → { text, images }
-  let draftFor = null;      // yazı qutusunda indi hansı söhbətin qaralaması var
+  // ---------- drafts ----------
+  // Each chat (and handed-off task) has its own input box: when you switch to another chat, the text you typed
+  // and the images you attached stay here and are put back when you return.
+  const drafts = new Map(); // key → { text, images }
+  let draftFor = null;      // which chat's draft is in the input box now
   const draftKey = () => {
     if (!open) return null;
     const task = taskToShow(open.project, open.agent, open.conv);
@@ -366,7 +366,7 @@ export function createTaskUI({ findPerson }) {
     renderAttached();
     draftFor = k;
   }
-  // göndərildi: həmin söhbətin qaralaması silinir (bu arada başqa söhbətə keçmisinizsə, onun mətninə toxunmuruq)
+  // sent: that chat's draft is cleared (if you switched to another chat meanwhile, its text is left alone)
   function clearDraft(k) {
     drafts.delete(k);
     if (draftFor !== k) return;
@@ -375,7 +375,7 @@ export function createTaskUI({ findPerson }) {
     renderAttached();
   }
 
-  let portals = {}; // layihə → portalın adı
+  let portals = {}; // project → portal name
   let sending = false;
   ui.form.onsubmit = async (e) => {
     e.preventDefault();
@@ -384,16 +384,16 @@ export function createTaskUI({ findPerson }) {
     syncDraft();
     const sentKey = draftFor;
     sending = true;
-    stick = true; // özünüz yazdınız: söhbət aşağı enir
+    stick = true; // you wrote it: the chat scrolls down
     try {
-      // ötürülmüş tapşırığın söhbəti göstərilir: mesaj həmin söhbətə gedir (işçi qaldığı yerdən davam edir)
+      // a handed-off task's chat is shown: the message goes to that chat (the worker picks up where it left off)
       const task = taskToShow(open.project, open.agent, open.conv);
       if (task) {
-        if (attached.length) throw new Error('Bu söhbətə şəkil və ya fayl göndərmək olmur — yalnız mətn. Bunun üçün “＋ Yeni söhbət” açın.');
+        if (attached.length) throw new Error('You can\'t send images or files to this chat, only text. Open a “＋ New chat” for that.');
         if (!prompt) return;
         await api('/api/task-log/send', { id: task.id, prompt });
         clearDraft(sentKey);
-        if (logs[task.id]) logs[task.id].at = 0; // söhbəti dərhal yenilə
+        if (logs[task.id]) logs[task.id].at = 0; // refresh the chat right away
         renderPanel();
         return;
       }
@@ -401,14 +401,14 @@ export function createTaskUI({ findPerson }) {
       const images = attached.filter((a) => !a.file);
       const files = attached.filter((a) => a.file).map(({ name, data }) => ({ name, data }));
       const r = await api('/api/task', { ...target, prompt, mode: ui.mode.value, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) });
-      // ilk mesaj: server söhbəti açdı (və ya işçinin son söhbətini götürdü) — panel ona keçir
+      // first message: the server opened a chat (or took the worker's latest chat) — the panel switches to it
       if (!target.conv && r.conv && isOpen(target.project, target.agent) && !open.conv) showConv(r.conv);
-      viewTask = null; // yazdığınız mesaj işçinin öz söhbətinə gedir: onu göstəririk
+      viewTask = null; // your message goes to the worker's own chat: show that
       clearDraft(sentKey);
       tab = 'chat';
     } catch (err) { flash(err.message); } finally { sending = false; }
   };
-  // Claude-un növbəti mesaj təklifi (Claude Code-dakı kimi): boş yazı sahəsində boz placeholder, Tab (və ya →) onu yazır
+  // Claude's next-message suggestion (like in Claude Code): a grey placeholder in the empty input, Tab (or →) types it in
   const suggestionNow = () => {
     if (!open?.conv || taskToShow(open.project, open.agent, open.conv)) return '';
     const st = states[convKey(open.project, open.agent, open.conv)] ?? {};
@@ -422,11 +422,11 @@ export function createTaskUI({ findPerson }) {
       e.preventDefault();
       ui.input.value = s;
       ui.input.setSelectionRange(s.length, s.length);
-      ui.input.dispatchEvent(new Event('input', { bubbles: true })); // qaralama və hündürlük yenilənsin
+      ui.input.dispatchEvent(new Event('input', { bubbles: true })); // update the draft and the height
     }
   };
-  // ■ Dayandır: yalnız cari cavabı kəsir — arxa planda işləyən köməkçilər (məs. lead-in backend köməkçisi) davam edir.
-  // Cavab yoxdursa və yalnız köməkçilər işləyirsə, düymə onları dayandırır.
+  // ■ Stop: only cuts the current reply — helpers running in the background (e.g. the lead's backend helper) keep going.
+  // If there is no reply and only helpers are running, the button stops them.
   ui.stop.onclick = () => {
     if (!open?.conv) return;
     const name = findPerson(open.project, open.agent)?.name ?? '';
@@ -435,19 +435,19 @@ export function createTaskUI({ findPerson }) {
     const turn = st.turn ?? st.running;
     const unread = (chats[convKey(open.project, open.agent, open.conv)] ?? []).filter((m) => m.steer === 'pending').length + (st.queued ?? 0);
     const text = turn
-      ? `${name}-in cari cavabı dayandırılsın?${unread ? ' Claude-un hələ oxumadığı mesajlar ləğv olunacaq.' : ''}${helpers.length ? `\n\nArxa planda işləyən köməkçilər (${helperNames(helpers)}) işləməyə davam edəcək.` : ''}\n\nSöhbət silinmir, sonra yazıb davam etdirmək olar.`
-      : `${name}-in arxa planda işləyən köməkçiləri (${helperNames(helpers)}) dayandırılsın?\n\nYarımçıq işləri diskdə qalır.`;
+      ? `Stop ${name}'s current reply?${unread ? ' Messages Claude hasn\'t read yet will be canceled.' : ''}${helpers.length ? `\n\nHelpers running in the background (${helperNames(helpers)}) will keep working.` : ''}\n\nThe chat is not deleted, you can write again later to continue.`
+      : `Stop ${name}'s background helpers (${helperNames(helpers)})?\n\nTheir unfinished work stays on disk.`;
     if (!confirm(text)) return;
     api('/api/stop', open).catch((e) => flash(e.message));
   };
-  const helperName = (h) => (h.agent && findPerson(open?.project, h.agent)?.name) || h.agent || (h.type === 'local_bash' ? 'terminal əmri' : 'köməkçi');
+  const helperName = (h) => (h.agent && findPerson(open?.project, h.agent)?.name) || h.agent || (h.type === 'local_bash' ? 'terminal command' : 'helper');
   const helperNames = (list) => list.map(helperName).join(', ');
   async function stopHelper(h) {
     if (!open?.conv) return;
-    if (!confirm(`Arxa plandakı köməkçi dayandırılsın?\n\n${helperName(h)}: ${h.description}\n\nYarımçıq işi diskdə qalır.`)) return;
+    if (!confirm(`Stop this background helper?\n\n${helperName(h)}: ${h.description}\n\nIts unfinished work stays on disk.`)) return;
     try { await api('/api/stop-helper', { ...open, task: h.id }); } catch (e) { flash(e.message); }
   }
-  // arxa planda işləyən köməkçilər (panelin yuxarısında, hər birinin öz ■ düyməsi)
+  // helpers running in the background (top of the panel, each with its own ■ button)
   const helpersBox = el('div', 'tp-helpers');
   helpersBox.hidden = true;
   ui.asks.before(helpersBox);
@@ -458,14 +458,14 @@ export function createTaskUI({ findPerson }) {
       row.append(el('i', 'tp-conv-dot'), el('b', null, helperName(h)), el('span', null, h.description));
       const x = el('button', 'tp-helper-stop', '■');
       x.type = 'button';
-      x.title = 'Bu köməkçini dayandır';
+      x.title = 'Stop this helper';
       x.onclick = () => stopHelper(h);
       row.append(x);
       return row;
     }));
   }
 
-  // yeni söhbət: köhnələr silinmir, yuxarıdakı siyahıda qalır
+  // new chat: old ones are not deleted, they stay in the list at the top
   ui.reset.onclick = async () => {
     if (!open) return;
     const target = { project: open.project, agent: open.agent };
@@ -476,21 +476,21 @@ export function createTaskUI({ findPerson }) {
   };
   async function removeConv(st) {
     const name = findPerson(st.project, st.agent)?.name ?? '';
-    if (!confirm(`${name} ilə “${st.title || 'Yeni söhbət'}” söhbəti silinsin?\n\nClaude onu artıq xatırlamayacaq (fayllara toxunulmur). Bu geri qaytarılmır.`)) return;
+    if (!confirm(`Delete the chat “${st.title || 'New chat'}” with ${name}?\n\nClaude will no longer remember it (files are not touched). This can't be undone.`)) return;
     try { await api('/api/conv/delete', { project: st.project, agent: st.agent, conv: st.conv }); } catch (e) { flash(e.message); }
   }
   ui.mode.onchange = () => { localStorage.setItem('office-mode', ui.mode.value); };
   ui.mode.value = localStorage.getItem('office-mode') || 'default';
 
-  // söhbətin modeli: işçinin öz modeli (agent faylı) və ya bu söhbət üçün seçilən (Fable, Opus...) — növbəti mesajdan işlənir
+  // chat model: the worker's own model (agent file) or one picked for this chat (Fable, Opus...) — applies from the next message
   const MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
   const modelSel = el('select', 'tp-model');
-  modelSel.title = 'Bu söhbətin modeli (birincisi işçinin öz modelidir) — növbəti mesajdan işlənir';
+  modelSel.title = 'Model for this chat (the first one is the worker\'s own model) — applies from the next message';
   modelSel.style.flex = '0 1 auto';
   ui.mode.after(modelSel);
   function renderModelSel(st, locked) {
-    // yalnız model adı ("Opus 5.5"): birinci seçim işçinin öz modelidir, siyahıda o ad təkrarlanmır
-    const own = st.ownModel ? modelName(st.ownModel) : 'Standart';
+    // model name only ("Opus 5.5"): the first option is the worker's own model, that name is not repeated in the list
+    const own = st.ownModel ? modelName(st.ownModel) : 'Default';
     const list = MODELS.filter(([id, name]) => name !== own || id === st.pick);
     const boss = open?.project === OFFICE;
     const sig = `${own}|${list.map(([id]) => id).join()}|${ais.map((a) => a.signedIn).join()}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
@@ -498,12 +498,12 @@ export function createTaskUI({ findPerson }) {
       modelOpts = sig;
       const first = el('option', null, own);
       first.value = '';
-      first.title = 'İşçinin öz modeli';
+      first.title = 'The worker\'s own model';
       const opt = ([id, name]) => { const o = el('option', null, name); o.value = id; return o; };
       const group = (title, items) => { const g = document.createElement('optgroup'); g.label = title; g.append(...items.map(opt)); return g; };
       const other = (a) => aiModels.filter((x) => x.group === a.name && (x.name !== own || x.id === st.pick)).map((x) => [x.id, x.name]);
       modelSel.replaceChildren(first, group('Claude', list),
-        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))), opt([ADD_AI, '＋ AI qoş…']));
+        ...ais.filter((a) => other(a).length).map((a) => group(a.name, other(a))), opt([ADD_AI, '＋ Add AI…']));
     }
     if (document.activeElement !== modelSel) modelSel.value = st.pick ?? '';
     modelSel.disabled = locked;
@@ -519,28 +519,28 @@ export function createTaskUI({ findPerson }) {
     modelSel.blur();
   };
 
-  // ⚡ fast mode (Claude Code-dakı /fast kimi): söhbət üçün; işləyən söhbətdə dərhal, yoxsa növbəti mesajdan
+  // ⚡ fast mode (like /fast in Claude Code): per chat; right away in a running chat, otherwise from the next message
   const FAST_WHY = {
-    free: 'pulsuz planda yoxdur', preference: 'təşkilat söndürüb', extra_usage_disabled: 'hesabda əlavə istifadə (extra usage) söndürülüb',
-    network_error: 'şəbəkə xətası', model_not_allowed: 'bu model üçün yoxdur', not_first_party: 'bu provayderdə yoxdur',
-    disabled_by_env: 'mühit dəyişəni ilə söndürülüb', sdk_opt_in_required: 'Agent SDK-da açılmayıb', pending: 'yoxlanılır…', unknown: 'naməlum səbəb',
+    free: 'not on the free plan', preference: 'turned off by your organization', extra_usage_disabled: 'extra usage is turned off on the account',
+    network_error: 'network error', model_not_allowed: 'not available for this model', not_first_party: 'not available on this provider',
+    disabled_by_env: 'turned off by an environment variable', sdk_opt_in_required: 'not enabled in the Agent SDK', pending: 'checking…', unknown: 'unknown reason',
   };
-  let fastBusy = false; // sorğu gedir: təkrar klik vəziyyəti geri çevirməsin
-  // task: ötürülmüş tapşırığa baxılır — onun öz söhbəti yoxdur, açıq söhbətin ⚡-si ona aid deyil
+  let fastBusy = false; // request in flight: a second click must not flip the state back
+  // task: viewing a handed-off task — it has no chat of its own, the open chat's ⚡ doesn't apply to it
   function renderFast(st, task) {
     if (!ui.fast) return;
     const on = !task && !!st.fast;
-    ui.fast.hidden = tab !== 'chat' || st.caps?.fast === false; // ⚡ bir söhbətindir, Tapşırıqlar siyahısının yox
+    ui.fast.hidden = tab !== 'chat' || st.caps?.fast === false; // ⚡ belongs to a chat, not to the Tasks list
     ui.fast.setAttribute('aria-pressed', String(on));
     ui.fast.disabled = task || fastBusy;
-    // açılıb, amma Claude "işləmir" deyir: düymə solğun, səbəb title-da
-    // (sdk_opt_in_required — ⚡ açılmamışdan qalan köhnə cavabdır, növbəti mesajda yenilənir)
+    // turned on, but Claude says "not working": the button is dimmed, the reason is in the title
+    // (sdk_opt_in_required — a stale answer from before ⚡ was turned on, refreshed on the next message)
     const blocked = on && st.fastState && st.fastState !== 'on' && st.fastWhy !== 'sdk_opt_in_required';
     ui.fast.classList.toggle('warn', !!blocked);
-    ui.fast.title = task ? 'Fast mode hər söhbətin özündə açılır. Bu, ötürülmüş tapşırıqdır'
-      : !on ? 'Fast mode: bu söhbətdə bağlıdır — basın, daha sürətli cavab (bahalıdır)'
-      : blocked ? `Fast mode açılıb, amma işləmir: ${st.fastState === 'cooldown' ? 'limitə görə qısa fasilə (sonra özü qayıdır)' : FAST_WHY[st.fastWhy] ?? st.fastWhy ?? 'naməlum səbəb'}`
-      : `Fast mode: yalnız bu söhbətdə açıqdır${st.fastState === 'on' ? '' : ' — növbəti mesajdan'} (basın — bağla)`;
+    ui.fast.title = task ? 'Fast mode is turned on per chat. This is a handed-off task'
+      : !on ? 'Fast mode: off in this chat — click for faster replies (costs more)'
+      : blocked ? `Fast mode is on, but not working: ${st.fastState === 'cooldown' ? 'short pause due to limits (comes back on its own)' : FAST_WHY[st.fastWhy] ?? st.fastWhy ?? 'unknown reason'}`
+      : `Fast mode: on in this chat only${st.fastState === 'on' ? '' : ' — from the next message'} (click to turn off)`;
   }
   if (ui.fast) ui.fast.onclick = async () => {
     if (!open || fastBusy) return;
@@ -553,10 +553,10 @@ export function createTaskUI({ findPerson }) {
     } catch (e) { flash(e.message); } finally { fastBusy = false; renderPanel(); }
   };
 
-  // ---------- söhbətin sürüşdürülməsi ----------
-  let chatView = null, stick = false; // stick: növbəti çəkilişdə aşağı en (siz mesaj göndərdiniz)
+  // ---------- chat scrolling ----------
+  let chatView = null, stick = false; // stick: scroll down on the next render (you sent a message)
   const atBottom = () => ui.chat.scrollHeight - ui.chat.scrollTop - ui.chat.clientHeight < 60;
-  const jump = el('button', 'tp-jump', '↓ Yeni mesaj');
+  const jump = el('button', 'tp-jump', '↓ New message');
   jump.type = 'button';
   jump.hidden = true;
   ui.panel.append(jump);
@@ -574,35 +574,35 @@ export function createTaskUI({ findPerson }) {
   }
 
   const sourceLabel = (item) => {
-    if (item.source === 'user') return 'Sizdən';
+    if (item.source === 'user') return 'From you';
     const giver = findPerson(item.project, item.source);
-    return item.source === 'main' ? `${giver?.name ?? 'Rəhbər'}dən` : `${giver?.name ?? item.source}-dən`;
+    return item.source === 'main' ? `From ${giver?.name ?? 'Boss'}` : `From ${giver?.name ?? item.source}`;
   };
-  const STATUS = { running: 'İşləyir', done: 'Bitdi', error: 'Xəta', stopped: 'Dayandırıldı' };
-  // iş gedərkən yazılan mesaj
-  const STEER = { pending: '⏳ göndərildi · növbəti addımda oxuyacaq', seen: '✓ oxudu', cancelled: '✕ oxunmadı · dayandırıldı' };
+  const STATUS = { running: 'Working', done: 'Done', error: 'Error', stopped: 'Stopped' };
+  // a message written while work is in progress
+  const STEER = { pending: '⏳ sent · will read it on the next step', seen: '✓ read', cancelled: '✕ not read · stopped' };
 
-  // söhbət siyahısı (Claude-dakı kimi): hər söhbət ayrı nişan, işləyənin yanında ●
+  // chat list (like in Claude): each chat is its own tab, ● next to running ones
   function renderConvs(project, agent, conv) {
     const list = convsOf(project, agent);
     ui.convs.hidden = !list.length || (list.length === 1 && list[0].conv === conv);
     ui.convs.replaceChildren(...list.map((s) => {
       const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${s.running ? ' running' : ''}`);
       b.type = 'button';
-      b.title = `${s.title || 'Yeni söhbət'}${s.running ? ' — işləyir' : ''}${s.fast ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
+      b.title = `${s.title || 'New chat'}${s.running ? ' — working' : ''}${s.fast ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
       if (s.running) b.append(el('i', 'tp-conv-dot'));
-      // bu söhbətdə cavab gözləyən sual/icazə var
+      // this chat has a question/permission waiting for an answer
       const waiting = [...asks.values()].filter(({ req }) => req.project === project && req.conv === s.conv && askOwner(req) === s.agent);
       if (waiting.length) {
         b.classList.add('asking');
         b.append(el('i', 'tp-conv-ask', waiting.some(({ req }) => req.kind === 'question') ? '?' : '!'));
-        b.title += ` — ${waiting.length} sorğu cavab gözləyir`;
+        b.title += ` — ${waiting.length} waiting for an answer`;
       }
-      b.append(el('span', null, s.title || 'Yeni söhbət'));
-      if (s.fast) b.append(el('span', null, '⚡')); // fast mode məhz bu söhbətdədir
+      b.append(el('span', null, s.title || 'New chat'));
+      if (s.fast) b.append(el('span', null, '⚡')); // fast mode is on in this very chat
       if (s.conv === conv && !s.running) {
         const x = el('span', 'tp-conv-x', '✕');
-        x.title = 'Bu söhbəti sil';
+        x.title = 'Delete this chat';
         x.onclick = (e) => { e.stopPropagation(); removeConv(s); };
         b.append(x);
       }
@@ -612,8 +612,8 @@ export function createTaskUI({ findPerson }) {
     ui.convs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  // ---------- dəyişən fayllar (Claude-dakı kimi) ----------
-  // Cavab bitəndə: "N fayl dəyişdi +a −b"; fayla klik → dəyişiklik (diff). Açıq fayllar yenilənəndə açıq qalır.
+  // ---------- changed files (like in Claude) ----------
+  // When a reply ends: "N files changed +a −b"; click a file → the change (diff). Open files stay open on refresh.
   const openDiffs = new Set();
   function changesCard(m) {
     const files = m.files ?? [];
@@ -621,7 +621,7 @@ export function createTaskUI({ findPerson }) {
     const added = files.reduce((n, f) => n + f.added, 0);
     const removed = files.reduce((n, f) => n + f.removed, 0);
     const head = el('div', 'tp-changes-head');
-    head.append(el('span', null, `📝 ${files.length} fayl dəyişdi`), el('span', 'tp-add', `+${added}`), el('span', 'tp-del', `−${removed}`));
+    head.append(el('span', null, `📝 ${files.length} ${files.length === 1 ? 'file' : 'files'} changed`), el('span', 'tp-add', `+${added}`), el('span', 'tp-del', `−${removed}`));
     li.append(head);
     for (const f of files) {
       const id = `${m.t}:${f.path}`;
@@ -631,7 +631,7 @@ export function createTaskUI({ findPerson }) {
       const sum = el('summary');
       const slash = f.path.lastIndexOf('/');
       sum.append(el('span', 'tp-file-dir', slash >= 0 ? f.path.slice(0, slash + 1) : ''), el('b', null, f.path.slice(slash + 1)));
-      if (f.created) sum.append(el('span', 'tp-file-new', 'yeni'));
+      if (f.created) sum.append(el('span', 'tp-file-new', 'new'));
       sum.append(el('span', 'tp-add', `+${f.added}`), el('span', 'tp-del', `−${f.removed}`));
       sum.title = f.path;
       d.append(sum);
@@ -641,15 +641,15 @@ export function createTaskUI({ findPerson }) {
         row.append(el('i', null, k === '…' ? '⋯' : k), el('span', null, t));
         pre.append(row);
       }
-      if (f.truncated) pre.append(el('div', 'gap', '… qalanı göstərilmir (çox böyükdür)'));
-      if (!f.rows?.length && !f.truncated) pre.append(el('div', 'gap', 'Dəyişiklik göstərilə bilmir'));
+      if (f.truncated) pre.append(el('div', 'gap', '… the rest is not shown (too large)'));
+      if (!f.rows?.length && !f.truncated) pre.append(el('div', 'gap', 'Can\'t show the change'));
       d.append(pre);
       li.append(d);
     }
     return li;
   }
 
-  // ---------- ötürülmüş tapşırığın söhbəti ----------
+  // ---------- handed-off task's chat ----------
   const delegated = (project, agent) => history.filter((h) => h.project === project && h.agent === agent && h.source !== 'user');
   function taskToShow(project, agent, conv) {
     if (viewTask) return history.find((h) => h.id === viewTask) ?? null;
@@ -659,18 +659,18 @@ export function createTaskUI({ findPerson }) {
     const stamp = `${h.status}:${h.end ?? ''}`;
     const cur = logs[h.id];
     if (cur?.loading) return cur;
-    // bitmiş tapşırıq dəyişmir; işləyən tapşırığın söhbətini ən çox 5 saniyədə bir yeniləyirik
+    // a finished task doesn't change; a running task's chat is refreshed at most once every 5 seconds
     if (cur && cur.stamp === stamp && (h.status !== 'running' || Date.now() - cur.at < 5000)) return cur;
     logs[h.id] = { ...cur, stamp, loading: true };
     const before = JSON.stringify([cur?.messages ?? null, cur?.pending ?? null]);
     api('/api/task-log', { id: h.id })
       .then((r) => { logs[h.id] = { stamp, at: Date.now(), found: r.found, messages: r.messages ?? [], pending: r.pending ?? [], model: r.model, modelGuess: r.modelGuess, effort: r.effort }; })
       .catch((e) => { logs[h.id] = { ...cur, stamp, at: Date.now(), loading: false, error: e.message }; })
-      // yalnız söhbət (və ya model) dəyişibsə yenidən çəkirik (oxuyarkən səhifə aşağı atılmasın)
+      // re-render only if the chat (or model) changed (so the page doesn't jump while you read)
       .finally(() => { if (open && (JSON.stringify([logs[h.id].messages ?? null, logs[h.id].pending ?? null]) !== before || logs[h.id].model !== cur?.model || logs[h.id].error)) renderPanel(); });
     return logs[h.id];
   }
-  // işləyən tapşırığın söhbəti açıqdırsa, yeni mesajları gətiririk
+  // if a running task's chat is open, fetch new messages
   setInterval(() => {
     if (!open || ui.panel.hidden || tab !== 'chat') return;
     const h = taskToShow(open.project, open.agent, open.conv);
@@ -678,15 +678,15 @@ export function createTaskUI({ findPerson }) {
   }, 5000);
   function taskLogItems(h, person, conv) {
     const log = loadLog(h);
-    const giver = h.source === 'main' ? 'Rəhbər' : (findPerson(h.project, h.source)?.name ?? h.source);
+    const giver = h.source === 'main' ? 'Boss' : (findPerson(h.project, h.source)?.name ?? h.source);
     const name = person?.name ?? h.agent;
     const head = el('li', 'tp-log-head');
     const top = el('div', 'tp-task-head');
     top.append(el('span', 'tp-task-src', sourceLabel(h)), el('span', `tp-task-st ${h.status}`, STATUS[h.status] ?? h.status), el('time', null, clock(h.t)));
     head.append(top, el('div', 'tp-task-title', h.title));
-    head.append(el('small', null, `${giver} bu tapşırığı ${name}-ə öz söhbətindən ötürüb. Aşağıda yazdığınız mesaj bu söhbətə gedəcək (${giver} vasitəsilə) — ${name} qaldığı yerdən davam edəcək. Ayrıca söhbət üçün “＋ Yeni söhbət”.`));
+    head.append(el('small', null, `${giver} handed this task to ${name} from their own chat. What you write below goes to this chat (through ${giver}) — ${name} will pick up where it left off. For a separate chat, use “＋ New chat”.`));
     if (viewTask) {
-      const back = el('button', 'tp-log-back', conv ? '← Söhbətə qayıt' : '← Son tapşırıq');
+      const back = el('button', 'tp-log-back', conv ? '← Back to chat' : '← Latest task');
       back.type = 'button';
       back.onclick = () => { viewTask = null; renderPanel(); };
       head.append(back);
@@ -694,16 +694,16 @@ export function createTaskUI({ findPerson }) {
     const items = [head];
     const msgs = log.messages ?? [];
     if (log.error) items.push(el('li', 'tp-msg error', log.error));
-    else if (log.loading && !log.messages) items.push(el('li', 'tp-empty', 'Söhbət yüklənir…'));
+    else if (log.loading && !log.messages) items.push(el('li', 'tp-empty', 'Loading chat…'));
     else if (!log.found) {
       if (h.prompt) { const li = el('li', 'tp-msg user'); li.append(el('b', null, giver), el('div', null, h.prompt)); items.push(li); }
-      items.push(el('li', 'tp-empty', 'Söhbətin tam mətni tapılmadı (Claude-un transkript faylı yoxdur).'));
+      items.push(el('li', 'tp-empty', 'Full chat text not found (Claude has no transcript file).'));
     }
     for (const m of msgs) {
       if (m.role === 'tools') {
         const li = el('li', 'tp-msg tools');
         const d = el('details');
-        d.append(el('summary', null, `🔧 ${m.tools.length} addım`));
+        d.append(el('summary', null, `🔧 ${m.tools.length} ${m.tools.length === 1 ? 'step' : 'steps'}`));
         for (const t of m.tools) d.append(el('div', null, t));
         li.append(d);
         items.push(li);
@@ -713,25 +713,25 @@ export function createTaskUI({ findPerson }) {
         items.push(withTime(li, m.t));
       } else if (m.role === 'user') {
         const li = el('li', 'tp-msg user');
-        li.append(el('b', null, m.you ? 'Siz' : giver), el('div', null, m.text));
+        li.append(el('b', null, m.you ? 'You' : giver), el('div', null, m.text));
         items.push(withTime(li, m.t));
       } else items.push(withTime(el('li', 'tp-msg error', `⚠ ${m.text}`), m.t));
     }
-    // yazdığınız, amma işçiyə hələ çatmayan mesajlar (ötürən onu növbəti addımda çatdırır)
+    // messages you wrote that haven't reached the worker yet (the sender delivers them on the next step)
     for (const r of log.pending ?? []) {
       const li = el('li', 'tp-msg user');
-      li.append(el('b', null, 'Siz'), el('div', null, r.text), el('small', 'tp-queued tp-steer-pending', `⏳ göndərildi · ${name} növbəti addımda oxuyacaq`));
+      li.append(el('b', null, 'You'), el('div', null, r.text), el('small', 'tp-queued tp-steer-pending', `⏳ sent · ${name} will read it on the next step`));
       items.push(li);
     }
-    // səbəb transkriptdə yoxdursa (məs. proses düşüb), tarixçədəki nəticəni göstəririk
+    // if the reason isn't in the transcript (e.g. the process crashed), show the result from history
     if (h.status === 'error' && h.result && !msgs.some((m) => m.role === 'error')) items.push(el('li', 'tp-msg error', `⚠ ${h.result}`));
-    if (h.status === 'running') items.push(el('li', 'tp-empty', `● ${name} işləyir…`));
+    if (h.status === 'running') items.push(el('li', 'tp-empty', `● ${name} is working…`));
     return items;
   }
 
   function renderPanel() {
     if (!open) return;
-    syncDraft(); // başqa söhbətə keçdiniz: yazı qutusu onun qaralamasını göstərir
+    syncDraft(); // you switched chats: the input box shows that chat's draft
     const { project, agent, conv } = open;
     const key = convKey(project, agent, conv);
     const person = findPerson(project, agent);
@@ -740,77 +740,77 @@ export function createTaskUI({ findPerson }) {
     renderConvs(project, agent, conv);
 
     ui.room.textContent = `${person?.name ?? agent} · ${person?.role ?? ''}`;
-    // layihənin portalı varsa (project.json → "portal"), ona keçid
+    // if the project has a portal (project.json → "portal"), link to it
     if (ui.portal) {
       ui.portal.hidden = !portals[project];
       if (portals[project]) { ui.portal.href = `/portal/${project}/`; ui.portal.textContent = `${portals[project]} ↗`; }
     }
-    // ötürülmüş tapşırıq göstərilirsə, model onun söhbətindən gəlir (transkriptdən, yoxsa ötürənin sessiyasından)
+    // if a handed-off task is shown, the model comes from its chat (from the transcript, otherwise from the sender's session)
     const shownLog = taskToShow(project, agent, conv);
     const lg = shownLog ? logs[shownLog.id] : null;
     const mInfo = lg?.model ? { model: lg.model, effort: lg.effort, guess: lg.modelGuess } : st.model ? { model: st.model, effort: st.effort } : null;
     const model = mInfo ? ` · ${modelName(mInfo.model)}${mInfo.effort ? ` (${mInfo.effort})` : ''}` : '';
-    renderModelSel(st, !!shownLog); // ötürülmüş tapşırığın modeli onu verənin sessiyasındandır, burada dəyişmir
+    renderModelSel(st, !!shownLog); // a handed-off task's model comes from the sender's session, it can't be changed here
     const others = convsOf(project, agent).filter((s) => s.conv !== conv && s.running).length;
-    const turn = st.turn ?? st.running; // köhnə serverdə "turn" yoxdur
+    const turn = st.turn ?? st.running; // older servers have no "turn"
     const helpers = st.helpers ?? [];
     renderHelpers(helpers);
-    const now = turn ? '● işləyir' : st.running ? `● köməkçilər işləyir (${helpers.length})` : st.hasSession ? 'söhbət davam edir' : 'hazırdır';
-    // kontekst: hər addımda yenidən oxunan tokenlər; compactAt-a çatanda söhbət avtomatik sıxışdırılır
+    const now = turn ? '● working' : st.running ? `● helpers working (${helpers.length})` : st.hasSession ? 'chat in progress' : 'ready';
+    // context: tokens re-read on every step; when it reaches compactAt the chat is compacted automatically
     const k = (n) => `${Math.round(n / 1000)}k`;
     const full = st.ctx && st.compactAt ? st.ctx / st.compactAt : 0;
-    const ctx = st.ctx ? ` · ${full >= 0.8 ? '⚠ ' : ''}kontekst ${k(st.ctx)}${st.compactAt ? `/${k(st.compactAt)}` : ''}` : '';
-    ui.state.textContent = `${person?.roomName ?? project} — ${now}${others ? ` · başqa ${others} söhbət işləyir` : ''}${model}${ctx}`;
-    ui.state.title = [mInfo ? `Model: ${mInfo.model}${mInfo.effort ? `, effort: ${mInfo.effort}` : ''}${mInfo.guess ? ' (tapşırığı verənin sessiyasından miras)' : ''}` : '',
-      st.ctx ? `Kontekst: ${st.ctx.toLocaleString()} token — hər addımda bütün söhbət yenidən oxunur.${st.compactAt ? ` Pəncərə ${k(st.compactAt)}: ~${k(st.compactAt - 33000)}-ya çatanda söhbət avtomatik sıxışdırılır.` : ''} Yeni tapşırıq üçün yeni söhbət açmaq ən ucuzudur.` : ''].filter(Boolean).join('\n');
+    const ctx = st.ctx ? ` · ${full >= 0.8 ? '⚠ ' : ''}context ${k(st.ctx)}${st.compactAt ? `/${k(st.compactAt)}` : ''}` : '';
+    ui.state.textContent = `${person?.roomName ?? project} — ${now}${others ? ` · ${others} other ${others === 1 ? 'chat' : 'chats'} working` : ''}${model}${ctx}`;
+    ui.state.title = [mInfo ? `Model: ${mInfo.model}${mInfo.effort ? `, effort: ${mInfo.effort}` : ''}${mInfo.guess ? ' (inherited from the session that gave the task)' : ''}` : '',
+      st.ctx ? `Context: ${st.ctx.toLocaleString()} tokens — the whole chat is re-read on every step.${st.compactAt ? ` Window ${k(st.compactAt)}: at ~${k(st.compactAt - 33000)} the chat is compacted automatically.` : ''} Opening a new chat for a new task is cheapest.` : ''].filter(Boolean).join('\n');
     ui.state.className = st.running ? 'running' : '';
     ui.stop.hidden = !st.running;
-    // ikon düyməsi: mətn yoxdur, izah title-dadır
+    // icon button: no text, the explanation is in the title
     ui.stop.title = turn || !helpers.length
-      ? `Dayandır — cari cavabı kəsir${helpers.length ? '; arxa plan köməkçiləri işləməyə davam edir' : ''}`
-      : 'Köməkçiləri dayandır — arxa planda işləyən köməkçiləri dayandırır';
-    ui.stop.setAttribute('aria-label', turn || !helpers.length ? 'Dayandır' : 'Köməkçiləri dayandır');
+      ? `Stop — cuts the current reply${helpers.length ? '; background helpers keep working' : ''}`
+      : 'Stop helpers — stops the helpers running in the background';
+    ui.stop.setAttribute('aria-label', turn || !helpers.length ? 'Stop' : 'Stop helpers');
     renderFast(st, !!shownLog);
-    ui.send.disabled = false; // işləyərkən yazılan mesaj dərhal Claude-a gedir, o, növbəti addımda oxuyur
-    ui.send.textContent = 'Göndər';
+    ui.send.disabled = false; // a message written while working goes to Claude right away, it reads it on the next step
+    ui.send.textContent = 'Send';
     const shownTask = taskToShow(project, agent, conv);
     const suggestion = suggestionNow();
     ui.input.classList.toggle('tp-suggest', !!suggestion);
     ui.input.placeholder = suggestion
       ? `${suggestion}   ⇥ Tab`
       : shownTask
-      ? `${person?.name ?? agent}-ə yazın — bu tapşırığın söhbətinə gedəcək, qaldığı yerdən davam edəcək (Enter: göndər)`
+      ? `Write to ${person?.name ?? agent} — goes to this task's chat and picks up where it left off (Enter: send)`
       : turn
-      ? `${person?.name ?? ''} işləyir. Yazdığınız mesaj dərhal çatacaq və növbəti addımda oxunacaq (məs. “dayan”, “başqa cür et”).`
+      ? `${person?.name ?? ''} is working. Your message arrives right away and is read on the next step (e.g. “stop”, “do it another way”).`
       : st.running
-        ? `${person?.name ?? ''}-in köməkçiləri arxa planda işləyir. Yazdığınız mesaj dərhal gedəcək.`
+        ? `${person?.name ?? ''}'s helpers are working in the background. Your message goes right away.`
       : isLead
-        ? 'Rəhbərə tapşırıq yazın — o, işi agentlərə paylayacaq (Enter: göndər)'
-        : `${person?.name ?? agent} (${agent}) üçün tapşırıq yazın — birbaşa ona gedəcək (Enter: göndər)`;
+        ? 'Write a task for the Boss — they will split the work among agents (Enter: send)'
+        : `Write a task for ${person?.name ?? agent} (${agent}) — it goes straight to them (Enter: send)`;
 
     for (const b of ui.tabs) b.classList.toggle('on', b.dataset.tab === tab);
     ui.chat.hidden = tab !== 'chat';
     ui.history.hidden = tab !== 'history';
 
-    // söhbət (və ya ötürülmüş tapşırığın söhbəti)
+    // chat (or a handed-off task's chat)
     const prevTop = ui.chat.scrollTop, prevHeight = ui.chat.scrollHeight;
     const wasAtBottom = atBottom();
     const shown = taskToShow(project, agent, conv);
     if (shown) ui.chat.replaceChildren(...taskLogItems(shown, person, conv));
     else ui.chat.replaceChildren(...(chats[key] ?? []).map((m) => {
       if (m.role === 'changes') return changesCard(m);
-      // başqa işçiyə (sub-agentə) yazdığınız mesaj bu sessiyadan keçir, amma bu işçiyə aid deyil: kiçik qeyd kimi
+      // a message you wrote to another worker (sub-agent) passes through this session but isn't for this worker: shown as a small note
       if (m.relay) {
         const li = el('li', 'tp-msg note tp-relay');
-        li.textContent = `↪ ${m.relay}-ə yazdığınız mesaj ona çatdırıldı: “${m.text.length > 120 ? `${m.text.slice(0, 120)}…` : m.text}”`;
+        li.textContent = `↪ Your message to ${m.relay} was delivered: “${m.text.length > 120 ? `${m.text.slice(0, 120)}…` : m.text}”`;
         if (m.relayAgent) {
-          li.title = `${m.relay}-in panelini aç`;
+          li.title = `Open ${m.relay}'s panel`;
           li.onclick = () => openPanel(project, m.relayAgent);
         }
         return li;
       }
       const li = el('li', `tp-msg ${m.role}`);
-      if (m.role === 'assistant') li.append(el('b', null, person?.name ?? 'Rəhbər'), markdownEl(m.text));
+      if (m.role === 'assistant') li.append(el('b', null, person?.name ?? 'Boss'), markdownEl(m.text));
       else {
         if (m.images?.length) {
           const row = el('div', 'tp-imgs');
@@ -825,21 +825,21 @@ export function createTaskUI({ findPerson }) {
         if (m.text) li.append(el('div', null, m.text));
       }
       withTime(li, m.t);
-      if (m.queued) li.append(el('small', 'tp-queued', '⏳ iş bitəndən sonra göndərildi'));
+      if (m.queued) li.append(el('small', 'tp-queued', '⏳ sent after the work finished'));
       if (m.steer) li.append(el('small', `tp-queued tp-steer-${m.steer}`, STEER[m.steer] ?? ''));
-      // cavabın içində oxunan mesaj Claude sessiyasında ayrıca mesaj deyil: ona qayıtmaq olmur
+      // a message read during a reply isn't a separate message in the Claude session: you can't rewind to it
       if (m.role === 'user' && m.uuid && !m.steer) {
-        // işçi işləyəndə də görünür: basanda kart xəbər verir ki, qayıtmaq işi dayandıracaq
+        // also shown while the worker is working: on click the card warns that rewinding will stop the work
         if (rewinding?.uuid === m.uuid) li.append(rewindCard(m, st));
         else li.append(rewindActions(m));
       }
       return li;
     }));
     if (!ui.chat.children.length) ui.chat.append(el('li', 'tp-empty', isLead
-      ? 'Hələ söhbət yoxdur. Tapşırıq yazın, Rəhbər onu agentlərə paylayacaq.'
-      : `Hələ söhbət yoxdur. Yazdığınız tapşırıq birbaşa ${person?.name ?? agent}-ə gedəcək.`));
-    // Yuxarı sürüşdürüb köhnə mesajları oxuyursunuzsa, yeni cavab gələndə yer dəyişmir (yalnız "↓ Yeni mesaj" çıxır).
-    // Aşağıya avtomatik yalnız: söhbət yenicə açılanda, siz artıq aşağıdaydınızsa və ya özünüz mesaj göndərəndə.
+      ? 'No chat yet. Write a task and the Boss will split it among the agents.'
+      : `No chat yet. Your task will go straight to ${person?.name ?? agent}.`));
+    // If you scrolled up to read old messages, a new reply doesn't move the view (only "↓ New message" appears).
+    // Auto-scroll to the bottom only when: the chat was just opened, you were already at the bottom, or you sent a message.
     const view = `${tab}|${shown ? `t:${shown.id}` : key}`;
     const grew = ui.chat.scrollHeight > prevHeight + 4;
     if (tab === 'chat') {
@@ -853,8 +853,8 @@ export function createTaskUI({ findPerson }) {
     chatView = view;
     if (grew) stick = false;
 
-    // tapşırıqlar (ən yenisi yuxarıda). Sizin mesajlarınız söhbətə görə birləşir: bir söhbət — bir kart
-    // (Claude-dakı kimi; "Yeni söhbət" açanda yeni kart). Ötürülmüş tapşırıqlar ayrı-ayrı qalır.
+    // tasks (newest on top). Your messages are grouped by chat: one chat — one card
+    // (like in Claude; "New chat" makes a new card). Handed-off tasks stay separate.
     const own = history.filter((h) => h.project === project && h.agent === agent);
     const chatsBySession = new Map();
     for (const h of own) {
@@ -870,11 +870,11 @@ export function createTaskUI({ findPerson }) {
     ].sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
     ui.histCount.textContent = mine.length ? `(${mine.length})` : '';
     ui.history.replaceChildren(...mine.map(({ h, msgs, st }) => st ? convCard(st) : msgs ? chatCard(msgs, project, agent) : taskCard(h)));
-    if (!mine.length) ui.history.append(el('li', 'tp-empty', 'Hələ tapşırıq olmayıb.'));
+    if (!mine.length) ui.history.append(el('li', 'tp-empty', 'No tasks yet.'));
     }
 
-    // sorğular: yalnız soruşulduğu söhbətdə görünür (başqa söhbətlərin düyməsində ❓ nişanı olur).
-    // Köməkçi (sub-agent) soruşubsa: həm ötürənin həmin söhbətində, həm də köməkçinin ötürülmüş tapşırığına baxanda.
+    // requests: shown only in the chat where they were asked (other chats' buttons get a ❓ badge).
+    // If a helper (sub-agent) asked: both in the sender's chat and when viewing the helper's handed-off task.
     ui.asks.replaceChildren();
     for (const a of asks.values()) {
       const { req } = a;
@@ -885,40 +885,40 @@ export function createTaskUI({ findPerson }) {
     }
   }
 
-  // sizin bir söhbətiniz: başlıq — söhbətin adı (yoxsa ilk mesaj), içində bütün mesajlar
+  // one of your chats: heading — the chat's name (or the first message), all messages inside
   function chatCard(msgs, project, agent) {
     const last = msgs.at(-1);
-    // vəziyyət — son mesajınkı (əvvəlki mesajların "running" qalması köhnə, bitməmiş qeyddir)
+    // status — from your last message (an earlier message still "running" is an old, unfinished record)
     const status = last.status;
     const sess = last.session ?? msgs.find((m) => m.session)?.session;
     const conv = convsOf(project, agent).find((s) => sess && (s.session === sess || s.fromSession === sess));
     const li = el('li', `tp-task ${status}`);
     const head = el('div', 'tp-task-head');
-    head.append(el('span', 'tp-task-src', 'Sizdən'), el('span', `tp-task-st ${status}`, STATUS[status] ?? status), el('time', null, clock(last.t)));
-    // ofisdə nişanı yoxdursa (köhnə, terminaldan, fork olunmuş): server sessiyanın surətini yeni nişan kimi açır
+    head.append(el('span', 'tp-task-src', 'From you'), el('span', `tp-task-st ${status}`, STATUS[status] ?? status), el('time', null, clock(last.t)));
+    // if it has no tab in the office (old, from the terminal, forked): the server opens a copy of the session as a new tab
     const openIt = conv ? () => { tab = 'chat'; if (open?.conv === conv.conv && !viewTask) renderPanel(); else showConv(conv.conv); }
       : sess ? () => openSession(project, agent, sess, conv?.title || msgs[0].title) : null;
     li.append(head, el('div', 'tp-task-title', conv?.title || msgs[0].title));
-    if (msgs.length > 1) li.append(el('div', 'tp-task-count', `${msgs.length} mesaj`));
+    if (msgs.length > 1) li.append(el('div', 'tp-task-count', `${msgs.length} messages`));
     const details = el('div', 'tp-task-details');
-    details.append(el('div', 'tp-task-label', 'Mesajlar'));
+    details.append(el('div', 'tp-task-label', 'Messages'));
     for (const m of msgs) {
       const row = el('div', 'tp-task-msg');
       row.append(el('time', null, clock(m.t)), el('span', null, m.title));
       details.append(row);
     }
-    if (last.result) details.append(el('div', 'tp-task-label', 'Son cavab'), markdownEl(last.result, 'tp-task-text'));
+    if (last.result) details.append(el('div', 'tp-task-label', 'Last reply'), markdownEl(last.result, 'tp-task-text'));
     li.append(details);
-    return cardClicks(li, head, openIt, 'Söhbəti açır — qaldığı yerdən davam edə bilərsiniz');
+    return cardClicks(li, head, openIt, 'Opens the chat — you can pick up where you left off');
   }
 
-  // kartın özünə klik — söhbəti açır (Claude-dakı kimi); ▾ — kartın içindəkiləri göstərir
+  // click the card — opens the chat (like in Claude); ▾ — shows what's inside the card
   function cardClicks(li, head, openIt, hint) {
     const details = li.querySelector('.tp-task-details');
     if (details?.children.length) {
       const more = el('button', 'tp-task-more', '▾');
       more.type = 'button';
-      more.title = 'Ətraflı';
+      more.title = 'Details';
       more.onclick = (e) => { e.stopPropagation(); li.classList.toggle('open'); };
       head.append(more);
     }
@@ -933,7 +933,7 @@ export function createTaskUI({ findPerson }) {
     return li;
   }
 
-  // ötürülmüş tapşırıq: bitibsə — işçinin öz söhbəti kimi (ayrıca nişan), işləyirsə — canlı söhbətinə baxış
+  // handed-off task: if finished — as the worker's own chat (separate tab), if running — a view of its live chat
   let opening = null;
   async function openTask(h) {
     if (!open || opening) return;
@@ -950,7 +950,7 @@ export function createTaskUI({ findPerson }) {
         showConv(r.conv);
       }
     } catch (e) {
-      // transkript tapılmadı və s.: köhnə qayda — tapşırığın söhbətinə baxış
+      // transcript not found etc.: old behavior — view the task's chat
       viewTask = h.id;
       renderPanel();
       flash(e.message);
@@ -971,16 +971,18 @@ export function createTaskUI({ findPerson }) {
     } catch (e) { tab = 'chat'; renderPanel(); flash(e.message); } finally { opening = null; }
   }
 
-  // Rəhbərin tapşırıqları: hook-u olmadığı üçün tarixçədə yoxdur — onun söhbətlərindən və
-  // işçilərə göndərdiyi tapşırıq söhbətlərindən qurulur
-  const REHBER_PREFIX = '📄 Rəhbərdən tapşırıq:';
+  // the Boss's tasks: not in history since it has no hook — built from its chats and
+  // the task chats it sent to workers. The first prefix must match server/server.mjs; the second is
+  // the old Azerbaijani one, still found in chats saved before the office was in English.
+  const REHBER_PREFIXES = ['📄 Task from the Boss:', '📄 Rəhbərdən tapşırıq:'];
+  const rehberPrefix = (text) => REHBER_PREFIXES.find((p) => text?.startsWith(p));
   function rehberItems() {
     const out = [];
     for (const st of Object.values(states)) {
       const msgs = chats[convKey(st.project, st.agent, st.conv)] ?? [];
       if (!msgs.length) continue;
       if (st.project === OFFICE && st.agent === 'main') out.push({ t: st.t ?? msgs.at(-1).t, st });
-      else if (msgs.find((m) => m.role === 'user')?.text?.startsWith(REHBER_PREFIX)) out.push({ t: st.t ?? msgs.at(-1).t, st });
+      else if (rehberPrefix(msgs.find((m) => m.role === 'user')?.text)) out.push({ t: st.t ?? msgs.at(-1).t, st });
     }
     return out.sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
   }
@@ -992,20 +994,20 @@ export function createTaskUI({ findPerson }) {
     const status = st.running ? 'running' : lastReal?.role === 'error' ? 'error' : lastReal ? 'done' : 'running';
     const li = el('li', `tp-task ${status}`);
     const head = el('div', 'tp-task-head');
-    head.append(el('span', 'tp-task-src', mineToo ? 'Sizdən' : `→ ${person?.name ?? st.agent}${person?.roomName ? ` · ${person.roomName}` : ''}`),
+    head.append(el('span', 'tp-task-src', mineToo ? 'From you' : `→ ${person?.name ?? st.agent}${person?.roomName ? ` · ${person.roomName}` : ''}`),
       el('span', `tp-task-st ${status}`, STATUS[status] ?? status), el('time', null, clock(st.t ?? msgs.at(-1)?.t)));
     const first = msgs.find((m) => m.role === 'user')?.text ?? '';
-    const title = mineToo ? (st.title || first) : first.slice(REHBER_PREFIX.length).split('\n')[0].trim();
-    li.append(head, el('div', 'tp-task-title', title || 'Söhbət'));
+    const title = mineToo ? (st.title || first) : first.slice(rehberPrefix(first)?.length ?? 0).split('\n')[0].trim();
+    li.append(head, el('div', 'tp-task-title', title || 'Chat'));
     const details = el('div', 'tp-task-details');
-    if (lastReal) details.append(el('div', 'tp-task-label', 'Son cavab'), markdownEl(lastReal.text ?? '', 'tp-task-text'));
+    if (lastReal) details.append(el('div', 'tp-task-label', 'Last reply'), markdownEl(lastReal.text ?? '', 'tp-task-text'));
     li.append(details);
     const openIt = () => {
       tab = 'chat';
       if (mineToo) { if (open?.conv === st.conv && !viewTask) renderPanel(); else showConv(st.conv); }
       else openPanel(st.project, st.agent, st.conv);
     };
-    return cardClicks(li, head, openIt, mineToo ? 'Söhbəti açır' : `${person?.name ?? st.agent}-in bu tapşırıq söhbətini açır`);
+    return cardClicks(li, head, openIt, mineToo ? 'Opens the chat' : `Opens ${person?.name ?? st.agent}'s chat for this task`);
   }
 
   function taskCard(h) {
@@ -1014,27 +1016,27 @@ export function createTaskUI({ findPerson }) {
     head.append(el('span', 'tp-task-src', sourceLabel(h)), el('span', `tp-task-st ${h.status}`, STATUS[h.status] ?? h.status), el('time', null, clock(h.t)));
     li.append(head, el('div', 'tp-task-title', h.title));
     const details = el('div', 'tp-task-details');
-    if (h.prompt && h.prompt !== h.title) details.append(el('div', 'tp-task-label', 'Tapşırıq'), el('div', 'tp-task-text', h.prompt));
-    if (h.result) details.append(el('div', 'tp-task-label', 'Nəticə'), markdownEl(h.result, 'tp-task-text'));
+    if (h.prompt && h.prompt !== h.title) details.append(el('div', 'tp-task-label', 'Task'), el('div', 'tp-task-text', h.prompt));
+    if (h.result) details.append(el('div', 'tp-task-label', 'Result'), markdownEl(h.result, 'tp-task-text'));
     if (details.children.length) li.append(details);
     const adopted = Object.values(states).find((s) => s.fromTask === h.id);
-    const hint = adopted ? 'Bu tapşırığın söhbətini açır — yazdığınız birbaşa işçiyə gedir'
-      : h.status === 'running' ? 'İşləyən tapşırığın söhbətinə baxış (bitəndən sonra ayrıca söhbət kimi açılır)'
-      : 'Ayrıca söhbət kimi açır — yazdığınız birbaşa işçiyə gedir, qaldığı yerdən davam edir';
+    const hint = adopted ? 'Opens this task\'s chat — what you write goes straight to the worker'
+      : h.status === 'running' ? 'View the running task\'s chat (opens as a separate chat once it finishes)'
+      : 'Opens as a separate chat — what you write goes straight to the worker, who picks up where it left off';
     return cardClicks(li, head, h.source === 'user' ? null : () => openTask(h), hint);
   }
 
-  // ---------- əvvəlki mesaja qayıtmaq ----------
-  // Claude Code-dakı kimi: mesajın altında tək "↩ Bura qayıt" düyməsi. Söhbət həmin mesajdan əvvələ qayıdır,
-  // mətni yazı qutusuna düşür — istəsəniz dəyişib, istəsəniz olduğu kimi yenidən göndərirsiniz. Əvvəlcə
-  // soruşur ki, Claude-un o vaxtdan bəri fayllarda etdiyi dəyişikliklər də geri qaytarılsın, yoxsa qalsın.
+  // ---------- rewind to an earlier message ----------
+  // Like in Claude Code: a single "↩ Rewind here" button under the message. The chat goes back to before that message,
+  // its text drops into the input box — edit it or resend it as is. First it asks
+  // whether the file changes Claude made since then should also be reverted, or kept.
   let rewinding = null; // { uuid, preview, busy }
 
   function rewindActions(m) {
     const row = el('div', 'tp-msg-actions');
-    const back = el('button', null, '↩ Bura qayıt');
+    const back = el('button', null, '↩ Rewind here');
     back.type = 'button';
-    back.title = 'Söhbəti bu mesajdan əvvələ qaytar (mesaj yazı qutusuna düşür, dəyişib yenidən göndərə bilərsiniz)';
+    back.title = 'Rewind the chat to before this message (the message goes back to the input box so you can edit and resend it)';
     back.onclick = () => startRewind(m);
     row.append(back);
     return row;
@@ -1046,7 +1048,7 @@ export function createTaskUI({ findPerson }) {
     renderPanel();
     let preview;
     try { preview = await api('/api/rewind/preview', { ...target, uuid: m.uuid }); } catch (e) { preview = { canRewind: false, error: e.message, files: [] }; }
-    if (rewinding?.uuid !== m.uuid) return; // bu arada ləğv edilib
+    if (rewinding?.uuid !== m.uuid) return; // canceled in the meantime
     rewinding.preview = preview;
     renderPanel();
   }
@@ -1058,7 +1060,7 @@ export function createTaskUI({ findPerson }) {
     try {
       const r = await api('/api/rewind', { ...open, uuid: m.uuid, code, conversation });
       rewinding = null;
-      // söhbət geri qayıtdı: mesajın mətni yazı qutusuna düşür ki, dəyişib (və ya olduğu kimi) yenidən göndərəsiniz
+      // chat rewound: the message text goes into the input box so you can edit it (or keep it) and resend
       if (conversation && r.prompt && !ui.input.value.trim()) ui.input.value = r.prompt;
       renderPanel();
       ui.input.focus();
@@ -1072,21 +1074,21 @@ export function createTaskUI({ findPerson }) {
   function rewindCard(m, st = {}) {
     const { preview, busy } = rewinding;
     const card = el('div', 'tp-rewind-card');
-    card.append(el('div', 'tp-rewind-title', 'Bu mesajdan əvvələ qayıdılsın?'));
-    card.append(el('div', 'tp-rewind-text', 'Söhbət bu mesajdan əvvəlki nöqtəyə qayıdacaq: ondan sonrakı mesajlar silinəcək və Claude onları xatırlamayacaq. Mesajın mətni yazı qutusuna düşəcək.'));
-    if (st.running || preview?.running) card.append(el('div', 'tp-rewind-text tp-rewind-warn', '⚠ İşçi hazırda işləyir: qayıtmaq üçün onun işi (arxa plandakı köməkçilər də) dayandırılacaq.'));
+    card.append(el('div', 'tp-rewind-title', 'Rewind to before this message?'));
+    card.append(el('div', 'tp-rewind-text', 'The chat will go back to the point before this message: later messages will be deleted and Claude won\'t remember them. The message text will go into the input box.'));
+    if (st.running || preview?.running) card.append(el('div', 'tp-rewind-text tp-rewind-warn', '⚠ The worker is busy right now: to rewind, its work (and background helpers) will be stopped.'));
 
     const files = preview?.files ?? [];
-    if (!preview) card.append(el('div', 'tp-rewind-files muted', 'Fayl dəyişiklikləri yoxlanılır…'));
+    if (!preview) card.append(el('div', 'tp-rewind-files muted', 'Checking file changes…'));
     else if (files.length) {
-      card.append(el('div', 'tp-rewind-text', `Bu mesajdan bəri Claude ${files.length} faylı dəyişib (+${preview.insertions} −${preview.deletions}). Bu dəyişikliklər də geri qaytarılsın?`));
+      card.append(el('div', 'tp-rewind-text', `Since this message Claude changed ${files.length} ${files.length === 1 ? 'file' : 'files'} (+${preview.insertions} −${preview.deletions}). Revert these changes too?`));
       const list = el('ul', 'tp-rewind-files');
       for (const f of files.slice(0, 6)) list.append(el('li', null, f));
-      if (files.length > 6) list.append(el('li', 'muted', `və daha ${files.length - 6} fayl`));
+      if (files.length > 6) list.append(el('li', 'muted', `and ${files.length - 6} more`));
       card.append(list);
-    } else if (preview.canRewind) card.append(el('div', 'tp-rewind-files muted', 'Bu mesajdan bəri Claude fayllarda dəyişiklik etməyib.'));
-    else card.append(el('div', 'tp-rewind-files muted', `Fayl dəyişikliklərini geri qaytarmaq olmur${preview.error ? `: ${preview.error}` : ''}. Yalnız söhbət geri qayıdacaq.`));
-    if (files.length) card.append(el('small', 'tp-rewind-hint', 'Terminal (Bash) ilə edilən dəyişikliklər geri qaytarılmır.'));
+    } else if (preview.canRewind) card.append(el('div', 'tp-rewind-files muted', 'Claude hasn\'t changed any files since this message.'));
+    else card.append(el('div', 'tp-rewind-files muted', `File changes can\'t be reverted${preview.error ? `: ${preview.error}` : ''}. Only the chat will be rewound.`));
+    if (files.length) card.append(el('small', 'tp-rewind-hint', 'Changes made in the terminal (Bash) are not reverted.'));
 
     const row = el('div', 'ask-buttons');
     const btn = (text, cls, action) => {
@@ -1097,34 +1099,34 @@ export function createTaskUI({ findPerson }) {
       row.append(b);
     };
     if (files.length) {
-      btn('Söhbəti və kodu qaytar', 'yes', () => doRewind(m, { code: true, conversation: true }));
-      btn('Yalnız söhbəti', null, () => doRewind(m, { code: false, conversation: true }));
-      btn('Yalnız kodu', null, () => doRewind(m, { code: true, conversation: false }));
+      btn('Rewind chat and code', 'yes', () => doRewind(m, { code: true, conversation: true }));
+      btn('Chat only', null, () => doRewind(m, { code: false, conversation: true }));
+      btn('Code only', null, () => doRewind(m, { code: true, conversation: false }));
     } else {
-      btn('Geri qayıt', 'yes', () => doRewind(m, { code: false, conversation: true }));
+      btn('Rewind', 'yes', () => doRewind(m, { code: false, conversation: true }));
     }
-    btn('Ləğv et', 'no', () => { rewinding = null; renderPanel(); });
+    btn('Cancel', 'no', () => { rewinding = null; renderPanel(); });
     card.append(row);
-    if (busy) card.append(el('small', 'tp-rewind-hint', st.running ? 'İş dayandırılır və geri qaytarılır…' : 'Geri qaytarılır…'));
+    if (busy) card.append(el('small', 'tp-rewind-hint', st.running ? 'Stopping work and rewinding…' : 'Rewinding…'));
     return card;
   }
   ui.panel.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && rewinding && !rewinding.busy) { rewinding = null; renderPanel(); }
   });
 
-  // ---------- kartlar ----------
+  // ---------- cards ----------
   function buildCard(a, where) {
     const { req } = a;
     const person = findPerson(req.project, req.agent);
     const card = el('div', `ask-card ${req.kind} ${where}`);
-    card.append(el('div', 'ask-who', `${person?.name ?? 'Rəhbər'} soruşur`));
+    card.append(el('div', 'ask-who', `${person?.name ?? 'Boss'} asks`));
 
     if (req.kind === 'permission') {
       card.append(el('div', 'ask-title', req.title));
       if (req.detail) card.append(el('code', 'ask-detail', req.detail));
       const row = el('div', 'ask-buttons');
-      const yes = el('button', 'yes', 'İcazə ver');
-      const no = el('button', 'no', 'Rədd et');
+      const yes = el('button', 'yes', 'Allow');
+      const no = el('button', 'no', 'Deny');
       yes.onclick = () => reply(req.id, { allow: true });
       no.onclick = () => reply(req.id, { allow: false });
       row.append(...(req.defaultToNo ? [no, yes] : [yes, no]));
@@ -1147,12 +1149,12 @@ export function createTaskUI({ findPerson }) {
           opts.append(b);
         }
         const other = el('input', 'ask-other');
-        other.placeholder = 'Başqa cavab…';
+        other.placeholder = 'Other answer…';
         other.oninput = () => { answers[q.question] = other.value; };
         opts.append(other);
         card.append(opts);
       }
-      const send = el('button', 'yes', 'Cavab ver');
+      const send = el('button', 'yes', 'Answer');
       send.onclick = () => reply(req.id, { answers });
       const row = el('div', 'ask-buttons');
       row.append(send);
@@ -1166,7 +1168,7 @@ export function createTaskUI({ findPerson }) {
     try { await api('/api/answer', { id, ...body }); } catch (e) { flash(e.message); }
   }
 
-  // soruşan insanın başının üstündə kiçik ❓/✋ nişanı; klik → onun paneli açılır, sual kartı orada cavablanır
+  // a small ❓/✋ badge above the asking person's head; click → their panel opens, the question card is answered there
   function attachFloating(a) {
     const { req } = a;
     const person = findPerson(req.project, req.agent);
@@ -1174,12 +1176,12 @@ export function createTaskUI({ findPerson }) {
     const q = req.kind === 'question';
     const badge = el('button', `ask-badge ${req.kind}`, q ? '?' : '!');
     badge.type = 'button';
-    badge.title = q ? `${person.name}: sualım var — cavab ver` : `${person.name}: icazə lazımdır`;
+    badge.title = q ? `${person.name}: I have a question — answer` : `${person.name}: needs permission`;
     badge.onclick = (e) => {
       e.stopPropagation();
-      person.open?.(); // premium ofis: kamera yaxınlaşır, insan seçilir
+      person.open?.(); // premium office: the camera zooms in, the person is selected
       tab = 'chat';
-      // sorğunun soruşulduğu söhbət açılır (köməkçi soruşubsa — onu işə salanın söhbəti)
+      // opens the chat where the request was asked (if a helper asked — the chat of whoever started it)
       viewTask = null;
       openPanel(req.project, askOwner(req), req.conv);
     };
@@ -1187,13 +1189,13 @@ export function createTaskUI({ findPerson }) {
     person.attachCard(badge);
   }
 
-  // yeni sorğu: kart + bir dəfə "Sualım var" mesajı (+ səs). Kartlar yenidən bağlananda təkrar olunmur.
+  // new request: card + a one-time "I have a question" message (+ sound). Not repeated when cards are reattached.
   function addAsk(req, { sound = true } = {}) {
     if (asks.has(req.id)) return;
     const a = { req, cards: [] };
     asks.set(req.id, a);
     attachFloating(a);
-    findPerson(req.project, req.agent)?.say(req.kind === 'question' ? '❓ Sualım var' : '✋ İcazə lazımdır', '', 4000, { ask: req.id });
+    findPerson(req.project, req.agent)?.say(req.kind === 'question' ? '❓ I have a question' : '✋ Need permission', '', 4000, { ask: req.id });
     if (sound) chime(req.kind);
     renderPanel();
   }
@@ -1205,26 +1207,26 @@ export function createTaskUI({ findPerson }) {
     renderPanel();
   }
 
-  // sorğunun aid olduğu söhbətin sahibi. req.agent soruşandır: o, başqasının söhbətində işləyən köməkçi ola bilər.
-  // Söhbət id-ləri unikaldır, ona görə sahibi söhbətin özündən tapırıq.
+  // owner of the chat a request belongs to. req.agent is the asker: it can be a helper working in someone else's chat.
+  // Chat ids are unique, so the owner is found from the chat itself.
   function askOwner(req) {
     if (states[convKey(req.project, req.agent, req.conv)]) return req.agent;
     const s = Object.values(states).find((x) => x.project === req.project && x.conv === req.conv);
     return s?.agent ?? req.agent;
   }
 
-  // conv verilməyibsə: yalnız işçi yoxlanılır
+  // no conv given: only the worker is checked
   const isOpen = (project, agent, conv) => !!open && open.project === project && open.agent === (agent || 'main')
     && (conv === undefined || open.conv === conv);
 
   return {
     openPanel,
-    // başqa yerdən (məs. premium ofisin Rəhbər qutusundan) yapışdırılan şəkilləri açıq panelə əlavə edir
+    // adds images pasted elsewhere (e.g. the premium office's Boss box) to the open panel
     attach(files, text = '') {
       if (text && !ui.input.value.trim()) ui.input.value = text;
       return addFiles([...files]);
     },
-    // bina yenilənəndə insanlar yenidən yaranır: kartları yenidən bağlayırıq
+    // when the building refreshes, people are recreated: reattach the cards
     reattach() {
       for (const a of asks.values()) {
         for (const c of a.cards) c.remove();
@@ -1234,7 +1236,7 @@ export function createTaskUI({ findPerson }) {
       renderPanel();
     },
     handle(msg) {
-      // köhnə server (söhbət id-si olmadan): işçinin tək söhbəti "1" sayılır — yeni server də onu belə köçürür
+      // old server (no chat id): the worker's single chat counts as "1" — the new server migrates it the same way
       if ((msg.type === 'chat-reset' || msg.type === 'task-state') && msg.conv == null) msg.conv = '1';
       if (msg.type === 'chat' && msg.msg && msg.msg.conv == null) msg.msg.conv = '1';
       switch (msg.type) {
@@ -1244,7 +1246,7 @@ export function createTaskUI({ findPerson }) {
           for (const [k, list] of Object.entries(t.chats ?? {})) chats[k.includes('#') ? k : `${k}#1`] = list;
           for (const s of t.states ?? []) states[convKey(s.project, s.agent, (s.conv ??= '1'))] = s;
           if (open && !open.conv) open.conv = pickConv(open.project, open.agent);
-          for (const r of t.asks ?? []) addAsk(r, { sound: false }); // səhifə açılanda səs yox
+          for (const r of t.asks ?? []) addAsk(r, { sound: false }); // no sound on page load
           history = msg.history ?? [];
           renderPanel();
           break;
@@ -1253,27 +1255,27 @@ export function createTaskUI({ findPerson }) {
           const m = msg.msg;
           (chats[convKey(m.project, m.agent, m.conv)] ??= []).push(m);
           if (m.role === 'assistant') findPerson(m.project, m.agent)?.say(`💬 ${m.text.slice(0, 140)}`, '', 7000);
-          // cavab gəldi: eni özünüz seçməmisinizsə, panel oxumaq üçün genişlənir
+          // a reply arrived: if you haven't picked a width, the panel widens for reading
           if (m.role === 'assistant' && isOpen(m.project, m.agent, m.conv) && !savedWidth() && width() < WIDE) setWidth(WIDE, false);
           if (isOpen(m.project, m.agent)) renderPanel();
           break;
         }
         case 'chat-update': {
-          // iş gedərkən yazılan mesajın vəziyyəti dəyişdi (Claude oxudu / ləğv olundu)
+          // state of a message written during work changed (Claude read it / it was canceled)
           const m = (chats[convKey(msg.project, msg.agent, msg.conv ?? '1')] ?? []).find((x) => x.uuid === msg.uuid);
           if (m) Object.assign(m, msg.patch);
           if (isOpen(msg.project, msg.agent)) renderPanel();
           break;
         }
         case 'chat-reset':
-          // tam sıfırlama və ya əvvəlki mesaja qayıdış (onda server qalan mesajları göndərir)
+          // full reset or rewind to an earlier message (then the server sends the remaining messages)
           chats[convKey(msg.project, msg.agent, msg.conv)] = msg.chat ?? [];
           if (isOpen(msg.project, msg.agent, msg.conv) && rewinding && !msg.chat?.some((m) => m.uuid === rewinding.uuid) && !rewinding.busy) rewinding = null;
           renderPanel();
           break;
         case 'task-state':
           states[convKey(msg.project, msg.agent, msg.conv)] = msg;
-          // söhbəti olmayan işçinin paneli açıqdır: ilk söhbəti (məs. Rəhbərin verdiyi tapşırıq) göstəririk
+          // the panel of a worker with no chat is open: show its first chat (e.g. a task given by the Boss)
           if (isOpen(msg.project, msg.agent) && !open.conv) open.conv = msg.conv;
           renderPanel();
           break;

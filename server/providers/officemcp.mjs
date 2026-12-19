@@ -1,11 +1,11 @@
-// Ofisin öz alətləri (assign_task, ask_teammate) Claude-dan başqa AI-lar üçün: kiçik MCP serveri (HTTP).
+// The office's own tools (assign_task, ask_teammate) for AIs other than Claude: a small MCP server (HTTP).
 //
-// Hər söhbət öz gizli ünvanını alır (/mcp/ai/<açar>): kim çağırdığını ünvandan bilirik, başqa heç kim çağıra bilmir.
-// Claude-da eyni alətlər SDK-nın daxili MCP serveri ilə verilir (providers/claude.mjs).
+// Each chat gets its own secret address (/mcp/ai/<key>): we know who is calling from the address, and nobody else can call it.
+// In Claude the same tools come from the SDK's built-in MCP server (providers/claude.mjs).
 import crypto from 'node:crypto';
 import { z } from 'zod';
 
-const chats = new Map(); // açar → officeTools
+const chats = new Map(); // key → officeTools
 
 export function registerTools(officeTools) {
   const key = crypto.randomBytes(24).toString('hex');
@@ -14,7 +14,7 @@ export function registerTools(officeTools) {
 }
 export const unregisterTools = (key) => chats.delete(key);
 
-/** MCP sorğusu (JSON-RPC). Açar tanınmırsa null; bildiriş (id yoxdur) üçün undefined */
+/** MCP request (JSON-RPC). null if the key is unknown; undefined for a notification (no id) */
 export async function officeMcp(key, m) {
   const tools = chats.get(key);
   if (!tools) return null;

@@ -24,7 +24,7 @@
 }
 .tp-tools select { flex: 1; min-width: 0; }
 .tp-tools .danger { color: var(--err); border-color: rgba(217, 83, 79, 0.4); }
-/* ikon düymələri: ⚡ fast, ＋ yeni söhbət, ■ dayandır */
+/* icon buttons: ⚡ fast, ＋ new chat, ■ stop */
 .tp-tools .tp-ibtn { flex: 0 0 auto; width: 32px; padding: 0; display: inline-grid; place-items: center; }
 .tp-ibtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .tp-ibtn.danger svg { fill: currentColor; stroke: none; }
@@ -50,7 +50,7 @@
 .tp-form button:disabled { opacity: 0.5; cursor: default; }
 .tp-note { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.4; }
 
-/* ---------- icazə və sual kartları ---------- */
+/* ---------- permission and question cards ---------- */
 .person-cards { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .ask-card {
   pointer-events: auto; width: 260px; padding: 10px 12px; border-radius: 10px; font-size: 12px;
@@ -77,7 +77,7 @@
 .ask-other { flex: 1 1 100%; font: inherit; font-size: 12px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--line); }
 .room-head .head-btns { display: flex; gap: 4px; }
 
-/* ---------- panel: bölmələr və tapşırıq tarixçəsi ---------- */
+/* ---------- panel: tabs and task history ---------- */
 .tp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .tp-tabs button {
   font: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border: 0; background: none;
@@ -157,14 +157,14 @@
 /* never wider than the screen */
 .task-panel { max-width: calc(100vw - 32px); }
 
-/* Panelin eni: sol kənardakı tutacaq (dartmaq, iki klik: geniş/dar) və ⤢ düyməsi */
+/* Panel width: the grip on the left edge (drag; double-click: wide/narrow) and the ⤢ button */
 .tp-grip { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; touch-action: none; z-index: 1; }
 .tp-grip::after { content: ''; position: absolute; left: 4px; top: 50%; width: 2px; height: 44px; margin-top: -22px; border-radius: 2px; background: currentColor; opacity: 0.18; transition: opacity 0.15s; }
 .tp-grip:hover::after, .task-panel.resizing .tp-grip::after { opacity: 0.55; }
 .task-panel.resizing { user-select: none; }
 .tp-head .tp-widen { margin-left: auto; margin-right: 6px; }
 
-/* Agent cavablarında markdown (web/markdown.js) */
+/* Markdown in agent replies (web/markdown.js) */
 .md { white-space: normal; overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
@@ -186,7 +186,7 @@
 .md th, .md td { border: 1px solid rgba(127, 127, 127, 0.3); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 80px; }
 .md th { background: rgba(127, 127, 127, 0.14); font-weight: 600; }
 
-/* ❓ / ✋ nişanı soruşanın başının üstündə (kart özü paneldə açılır) */
+/* ❓ / ✋ badge over the asking person's head (the card itself opens in the panel) */
 .person-cards { flex-direction: row !important; }
 .ask-badge {
   width: 30px; height: 30px; border-radius: 50%; padding: 0; cursor: pointer;
@@ -197,11 +197,11 @@
 .ask-badge.question { background: #e0a526; }
 .ask-badge.permission { background: #d9534f; }
 .ask-badge:hover { transform: scale(1.15); animation-play-state: paused; }
-/* bir neçə sual varsa bir nişan kifayətdir */
+/* with several questions, one badge is enough */
 .ask-badge.question ~ .ask-badge.question, .ask-badge.permission ~ .ask-badge.permission { display: none; }
 @keyframes ask-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
 
-/* sual kartı paneldə: tünd fon (əvvəl ağ fonda açıq mətn idi, oxunmurdu) */
+/* question card in the panel: dark background (it used to be light text on white, unreadable) */
 .task-panel .ask-card { background: rgba(255, 255, 255, 0.04); color: var(--ink); border: 1px solid rgba(251, 191, 36, 0.35); }
 .task-panel .ask-other { background: rgba(0, 0, 0, 0.3); color: var(--ink); }
 .task-panel .ask-other::placeholder { color: var(--muted); }
@@ -224,7 +224,7 @@
 .tp-img-missing { font-size: 22px; }
 .tp-drop { outline: 2px dashed #4f6bed; outline-offset: -6px; }
 
-/* söhbətdə əvvəlki mesaja qayıtmaq: mesajın altındakı düymələr (üzərinə gələndə görünür) və təsdiq kartı */
+/* going back to an earlier message in the chat: the buttons under a message (shown on hover) and the confirm card */
 .tp-msg-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .15s; }
 .tp-msg.user:hover .tp-msg-actions, .tp-msg-actions:focus-within { opacity: 1; }
 .tp-msg-actions button { font: inherit; font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
@@ -241,12 +241,12 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-rewind-card .ask-buttons { flex-wrap: wrap; }
 .tp-rewind-card .ask-buttons button:disabled { opacity: .5; cursor: default; }
 
-/* əvvəlki mesaja qayıtmaq — tünd panel üçün */
+/* going back to an earlier message — for the dark panel */
 .task-panel .tp-rewind-card { background: rgba(245, 158, 11, 0.08); border-color: rgba(251, 191, 36, 0.45); color: var(--ink); }
 .task-panel .tp-msg-actions button { border-color: rgba(255, 255, 255, 0.16); color: var(--muted); }
 .task-panel .tp-msg-actions button:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.4); }
 
-/* ---------- bir işçinin söhbətləri (Claude-dakı kimi): nişanlar ---------- */
+/* ---------- a worker's chats (as in Claude): tabs ---------- */
 .tp-convs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
 .tp-convs[hidden] { display: none; }
 .tp-conv {
@@ -259,7 +259,7 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-conv.on { color: var(--ink); border-color: #4f6bed; background: rgba(79, 107, 237, 0.18); }
 .tp-conv-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #2f9e64); box-shadow: 0 0 6px var(--ok, #2f9e64); }
 .tp-conv-x { flex: 0 0 auto; opacity: 0.55; font-size: 11px; padding: 0 1px; }
-/* bu söhbətdə cavab gözləyən sual (?) və ya icazə (!) var */
+/* this chat has a question (?) or permission (!) waiting for an answer */
 .tp-conv.asking { color: var(--ink); border-color: #e0a92e; }
 .tp-conv-ask {
   flex: 0 0 auto; width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center;
@@ -269,7 +269,7 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 @keyframes tp-conv-ask { 50% { box-shadow: 0 0 0 4px rgba(242, 182, 50, 0.25); } }
 .tp-conv-x:hover { opacity: 1; color: var(--err); }
 
-/* arxa planda işləyən köməkçilər (Dayandır onları öldürmür, hər birinin öz ■ düyməsi var) */
+/* helpers working in the background (Stop does not kill them; each has its own ■ button) */
 .tp-helpers { display: grid; gap: 4px; }
 .tp-helpers[hidden] { display: none; }
 .tp-helper {
@@ -280,14 +280,14 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-helper span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .tp-helper-stop { flex: 0 0 auto; border: 0; background: none; color: var(--err); cursor: pointer; font-size: 12px; padding: 0 2px; }
 
-/* yazı qutusunun hündürlüyü: üstündəki xətti dartmaq */
+/* the input box height: drag the line above it */
 .tp-input-grip { height: 8px; margin: -4px 0 -2px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; touch-action: none; }
 .tp-input-grip::before { content: ''; width: 42px; height: 3px; border-radius: 99px; background: var(--line); transition: background 0.15s; }
 .tp-input-grip:hover::before, .resizing-input .tp-input-grip::before { background: #4f6bed; }
 .resizing-input { user-select: none; }
 .tp-form textarea { min-height: 44px; }
 
-/* cavab bitəndə dəyişən fayllar */
+/* files changed when a reply finishes */
 .tp-msg.changes { align-self: stretch; max-width: none; white-space: normal; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); padding: 8px 10px; }
 .tp-changes-head { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 4px; }
 .tp-add { color: #3fb27f; font-weight: 600; font-size: 14px; }
@@ -310,7 +310,7 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-diff .del i { color: #e5534b; }
 .tp-diff .gap { color: var(--muted); padding-left: 8px; }
 
-/* ---------- ötürülmüş tapşırığın söhbəti (Rəhbərin sub-agent kimi verdiyi iş) ---------- */
+/* ---------- a handed-off task's chat (work the Boss gave as a sub-agent) ---------- */
 .task-panel .tp-log-head {
   list-style: none; align-self: stretch; padding: 9px 10px; border-radius: 10px; font-size: 14px;
   background: rgba(255, 255, 255, 0.05); border: 1px dashed rgba(255, 255, 255, 0.16); color: var(--ink);
@@ -328,22 +328,22 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .task-panel .tp-msg.tools div { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 0 1px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .task-panel .tp-msg.error { background: rgba(239, 68, 68, 0.12); }
 
-/* köhnə mesajları oxuyarkən gələn yeni cavab: söhbət yerində qalır, bu düymə ilə aşağı enmək olar */
+/* a new reply while reading older messages: the chat stays put; this button scrolls down */
 .task-panel .tp-jump {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 2;
   font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
   border: 1px solid #4f6bed; background: #4f6bed; color: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 .task-panel .tp-jump[hidden] { display: none; }
-/* sub-agentə yazdığınız mesaj ötürənin söhbətində: kiçik qeyd, klik — işçinin paneli */
+/* your message to a sub-agent, in the chat of whoever handed it off: a small note; click — the worker's panel */
 .task-panel .tp-msg.tp-relay { font-size: 13px; cursor: pointer; max-width: 100%; text-align: center; }
 .task-panel .tp-msg.tp-relay:hover { color: var(--ink); }
 
-/* Menecerin şəxsi siyahısı */
+/* The Manager's personal list */
 .tp-personal-h { list-style: none; margin: 8px 2px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .tp-personal .tp-task-head input { margin: 0; width: 15px; height: 15px; accent-color: var(--ok, #22c55e); cursor: pointer; }
 .tp-personal.done .tp-task-title { text-decoration: line-through; opacity: .6; }
 .tp-personal.late { border-color: rgba(239, 68, 68, 0.45); }
 .tp-personal-note { margin-top: 5px; white-space: pre-wrap; font-size: 13px; }
-/* Claude-un növbəti mesaj təklifi: boş yazı sahəsində boz, kursiv; Tab onu yazır */
+/* Claude's next-message suggestion: grey italic in the empty input; Tab types it */
 .task-panel .tp-form textarea.tp-suggest::placeholder { font-style: italic; color: var(--muted); opacity: 0.85; }

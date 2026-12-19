@@ -4,10 +4,10 @@
 // Units are meters, y is up. Synty props face +z, so rot 0 = front toward +z, rot π = toward -z.
 //
 // My Office: the old game room and the corridor's east end are part of the Workspace now (myoffice/wing.ts),
-// the old studio is part of the Rəhbər's office.
+// the old studio is part of the Boss's office.
 //
 //   z=-15 ┌──────────┬────────┬────────┬───────────────────────┐
-//         │ Meeting  │     Rəhbər      │                       │
+//         │ Meeting  │      Boss       │                       │
 //         │          │        │        │                       │
 //   z=-5  ├──────────┴────────┴────────┤      Workspace        │
 //         │          Corridor          door   (team rooms)     │
@@ -45,8 +45,8 @@ export type WallStyle = 'blank' | 'trim' | 'baseboard' | 'brick';
 export interface Room { id: string; name: string; minX: number; maxX: number; minZ: number; maxZ: number; floor: string; palette: Pal; walls: Pal; style: WallStyle; }
 export const ROOMS: Room[] = [
   { id: 'meeting', name: 'Meeting room', minX: -20, maxX: -10, minZ: -15, maxZ: -5, floor: 'B:Floor_Wood_01', palette: '03', walls: '01', style: 'trim' },
-  { id: 'manager', name: 'Rəhbər', minX: -10, maxX: 2.5, minZ: -15, maxZ: -5, floor: 'B:Floor_Carpet_01', palette: '02', walls: '03', style: 'trim' },
-  // My Office: the old studio is part of the Rəhbər's office (the old game room is part of the Workspace)
+  { id: 'manager', name: 'Boss', minX: -10, maxX: 2.5, minZ: -15, maxZ: -5, floor: 'B:Floor_Carpet_01', palette: '02', walls: '03', style: 'trim' },
+  // My Office: the old studio is part of the Boss's office (the old game room is part of the Workspace)
   { id: 'corridor', name: 'Corridor', minX: -20, maxX: 2.5, minZ: -5, maxZ: -2.5, floor: 'B:Floor_Wood_01', palette: '04', walls: '01', style: 'baseboard' },
   { id: 'kitchen', name: 'Kitchen', minX: -20, maxX: -10, minZ: -2.5, maxZ: 15, floor: 'B:Floor_Tiles_01', palette: '02', walls: '01', style: 'trim' },
   { id: 'wc-women', name: 'WC', minX: -2.5, maxX: 0, minZ: 10, maxZ: 15, floor: 'B:Floor_Tiles_01', palette: '01', walls: '02', style: 'blank' },
@@ -114,7 +114,7 @@ export const WALL_RUNS: WallRun[] = [
   { a: [-2.5, -5], b: [2.5, -5], face: '-z', pieces: ['doorLarge', 'covered'] },
   // corridor ↔ front zones (z = -2.5); the corridor ends at x = 2.5
   { a: [-20, -2.5], b: [2.5, -2.5], face: '+z', pieces: ['solid', 'doorLarge', 'covered', 'solid', ...repeat('open', 5)] },
-  // back-room dividers; the Rəhbər's office ↔ Workspace, and the corridor's end door into the Workspace
+  // back-room dividers; the Boss's office ↔ Workspace, and the corridor's end door into the Workspace
   { a: [-10, -15], b: [-10, -5], face: '+x', pieces: repeat('solid', 4) },
   { a: [2.5, -15], b: [2.5, -5], face: '+x', pieces: repeat('solid', 4) },
   { a: [2.5, -5], b: [2.5, -2.5], face: '+x', pieces: ['door'] },
@@ -189,7 +189,7 @@ export const WALLS: Wall[] = wallBoxes().map((b) => ({ box: b, kind: 'solid' as 
 export const DESK_SIZE = { w: 1.92, d: 0.89 };
 /** Cubicles are 2 m wide, open toward +z; the person sits on the +z side facing -z (rot π). */
 export const CUBICLE = { w: 2.0, back: -0.5, front: 0.5 };
-/** The Rəhbər's desk in the manager office; the people of each project sit in their team room in the wing. */
+/** The Boss's desk in the manager office; the people of each project sit in their team room in the wing. */
 export const LEAD_DESK = { x: -6.25, z: -11.2 };
 export const DESKS: Record<AgentId, { x: number; z: number }> = {
   [LEAD]: LEAD_DESK,
