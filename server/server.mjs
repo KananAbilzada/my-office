@@ -18,7 +18,7 @@ import { execFile } from 'node:child_process';
 import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
-import { providerOf, OTHER_AIS, otherAi } from './providers/index.mjs';
+import { providerOf, OTHER_AIS, otherAi, usageOf } from './providers/index.mjs';
 import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
@@ -422,6 +422,9 @@ async function handleApi(req, res, pathname) {
         if (!a) return json(res, 400, { error: 'Unknown AI' });
         return json(res, 200, { installed: true, ...(await a.provider.login()) });
       }
+      // the chat's AI plan usage (5-hour / weekly limits and when they reset): the engine reads it, no tokens spent
+      case '/api/ai/usage':
+        return json(res, 200, await usageOf(typeof b.model === 'string' ? b.model : null, !!b.fresh));
       // AI accounts panel: which AI uses which account (local file, no token is sent)
       case '/api/ai/accounts':
         return json(res, 200, { accounts: await accounts() });

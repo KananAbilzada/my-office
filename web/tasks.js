@@ -519,6 +519,83 @@ export function createTaskUI({ findPerson }) {
     modelSel.blur();
   };
 
+  // plan usage of the chat's AI (whichever model is picked above): the icon's color shows the fullest limit,
+  // a click opens each limit (5 hours, week...) with how much is used and when it resets. The engine reads it, no tokens spent.
+  const usageBtn = el('button', 'tp-ibtn tp-usage');
+  usageBtn.type = 'button';
+  usageBtn.setAttribute('aria-label', 'Plan usage');
+  usageBtn.setAttribute('aria-expanded', 'false');
+  usageBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></svg>';
+  modelSel.after(usageBtn);
+  const usageBox = el('div', 'tp-usage-box');
+  usageBox.hidden = true;
+  modelSel.parentElement.after(usageBox);
+  let usage = null, usageModel = null, usageBusy = false;
+  const aiOf = (m) => (String(m ?? '').startsWith('chatgpt/') ? 'chatgpt' : String(m ?? '').startsWith('gemini/') ? 'gemini' : 'claude');
+  const usageLevel = (p) => (p >= 90 ? 'hi' : p >= 70 ? 'mid' : 'lo');
+  const usageWins = () => [...(usage?.windows ?? [])].sort((a, b) => (a.label === '5 hours' ? -1 : b.label === '5 hours' ? 1 : 0));
+  function resetIn(iso) {
+    const m = Math.round((new Date(iso) - Date.now()) / 60000);
+    if (!(m > 0)) return 'any moment';
+    const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    return d ? `${d}d ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`;
+  }
+  function resetAt(iso) {
+    const t = new Date(iso);
+    const today = t.toDateString() === new Date().toDateString();
+    return t.toLocaleString([], today ? { hour: '2-digit', minute: '2-digit', hour12: false } : { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  async function loadUsage(fresh) {
+    if (usageBusy) return;
+    const model = usageModel;
+    usageBusy = true;
+    usageBtn.classList.add('busy');
+    let r;
+    try { r = await api('/api/ai/usage', { model, fresh }); } catch (e) { r = { windows: [], note: e.message }; }
+    usage = { ...r, for: aiOf(model), got: Date.now() };
+    usageBusy = false;
+    usageBtn.classList.remove('busy');
+    renderUsage();
+  }
+  // st: the open chat's state (renderPanel); without it, the last one is redrawn
+  function renderUsage(st) {
+    if (st) usageModel = st.pick || st.ownModel || null;
+    const stale = !usage || usage.for !== aiOf(usageModel) || Date.now() - usage.got > 60_000;
+    if (stale && !usageBusy) { loadUsage(false); }
+    const wins = stale && usage?.for !== aiOf(usageModel) ? [] : usageWins();
+    const top = wins.length ? Math.max(...wins.map((w) => w.used)) : null;
+    usageBtn.className = `tp-ibtn tp-usage${top == null ? '' : ` ${usageLevel(top)}`}${usageBusy ? ' busy' : ''}`;
+    usageBtn.title = wins.length
+      ? `${usage.ai} usage: ${wins.map((w) => `${w.label} ${w.used}%`).join(' · ')} — click for reset times`
+      : `${usage?.ai ?? 'AI'} usage${usage?.note ? `: ${usage.note}` : ''}`;
+    if (usageBox.hidden) return;
+    const head = el('div', 'tp-u-head');
+    head.append(el('b', null, usage?.ai ?? '…'), el('small', null, usage?.plan ? `plan: ${usage.plan}` : ''));
+    const again = el('button', 'tp-u-again', usageBusy ? '…' : '↻');
+    again.type = 'button';
+    again.title = 'Check again';
+    again.onclick = () => loadUsage(true);
+    head.append(again);
+    const rows = wins.map((w) => {
+      const row = el('div', `tp-u-row ${usageLevel(w.used)}`);
+      const bar = el('i');
+      const fill = el('s');
+      fill.style.width = `${Math.min(100, Math.max(0, w.used))}%`;
+      bar.append(fill);
+      row.append(el('span', null, w.label), bar, el('em', null, `${w.used}%`),
+        el('small', null, w.resetsAt ? `resets in ${resetIn(w.resetsAt)} · ${resetAt(w.resetsAt)}` : 'not started yet: counts from your next message'));
+      return row;
+    });
+    const note = usage && !wins.length ? [el('p', 'tp-u-note', usage.note ?? (usageBusy ? 'Checking…' : 'No limits reported'))] : !usage ? [el('p', 'tp-u-note', 'Checking…')] : [];
+    usageBox.replaceChildren(head, ...rows, ...note);
+  }
+  usageBtn.onclick = () => {
+    usageBox.hidden = !usageBox.hidden;
+    usageBtn.setAttribute('aria-expanded', String(!usageBox.hidden));
+    if (!usageBox.hidden && usage && Date.now() - usage.got > 10_000) loadUsage(true);
+    renderUsage();
+  };
+
   // ⚡ fast mode (like /fast in Claude Code): per chat; right away in a running chat, otherwise from the next message
   const FAST_WHY = {
     free: 'not on the free plan', preference: 'turned off by your organization', extra_usage_disabled: 'extra usage is turned off on the account',
@@ -751,6 +828,7 @@ export function createTaskUI({ findPerson }) {
     const mInfo = lg?.model ? { model: lg.model, effort: lg.effort, guess: lg.modelGuess } : st.model ? { model: st.model, effort: st.effort } : null;
     const model = mInfo ? ` · ${modelName(mInfo.model)}${mInfo.effort ? ` (${mInfo.effort})` : ''}` : '';
     renderModelSel(st, !!shownLog); // a handed-off task's model comes from the sender's session, it can't be changed here
+    renderUsage(st);
     const others = convsOf(project, agent).filter((s) => s.conv !== conv && s.running).length;
     const turn = st.turn ?? st.running; // older servers have no "turn"
     const helpers = st.helpers ?? [];

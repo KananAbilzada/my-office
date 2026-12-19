@@ -484,4 +484,22 @@ export const gemini = {
   login: startLogin,
   loginState: () => (login ? { done: login.done, error: login.error } : null),
   models,
+  // plan limits: "agy usage" reads them from the Google account itself, no message is sent.
+  // Only the Gemini group: agy's Claude/GPT models aren't used here (those AIs connect with their own accounts)
+  async usage() {
+    if (!installed()) return { windows: [], note: 'Gemini is not connected' };
+    const a = await account();
+    if (!a) return { windows: [], note: 'Not signed in to Gemini' };
+    const r = await run(['usage', '--json']);
+    let data = null;
+    try { data = JSON.parse(r.out).command?.data; } catch {}
+    const group = (data?.groups ?? []).find((g) => /gemini/i.test(g.name ?? ''));
+    if (!group) return { plan: a.plan, windows: [], note: 'Gemini did not report usage' };
+    const label = (w) => (w === '5h' ? '5 hours' : w === 'weekly' ? 'Week' : String(w ?? 'Limit'));
+    return {
+      plan: a.plan,
+      windows: (group.buckets ?? []).filter((b) => typeof b.remaining_fraction === 'number')
+        .map((b) => ({ label: label(b.window), used: Math.round((1 - b.remaining_fraction) * 100), resetsAt: b.reset_time ?? null })),
+    };
+  },
 };

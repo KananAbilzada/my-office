@@ -40,4 +40,33 @@ export const claude = {
       release?.();
     }
   },
+  // plan limits (like /usage in Claude Code): Claude reads them from claude.ai itself, no message is sent, no tokens spent
+  async usage() {
+    let release, timer;
+    const idle = (async function* () { await new Promise((r) => { release = r; }); })();
+    const q = query({ prompt: idle, options: { settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, settings: { disableClaudeAiConnectors: true } } });
+    try {
+      const read = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      if (typeof read !== 'function') return { windows: [], note: 'This Claude version can\'t report usage' };
+      const r = await Promise.race([
+        read.call(q, { skipBehaviors: true }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Claude did not respond')), 30_000); }),
+      ]);
+      if (!r.rate_limits_available || !r.rate_limits) return { plan: r.subscription_type, windows: [], note: 'No plan limits (API key or not signed in)' };
+      const l = r.rate_limits;
+      const win = (label, w) => (w && typeof w.utilization === 'number' ? [{ label, used: w.utilization, resetsAt: w.resets_at }] : []);
+      return {
+        plan: r.subscription_type,
+        windows: [
+          ...win('5 hours', l.five_hour), ...win('Week', l.seven_day),
+          ...win('Week · Opus', l.seven_day_opus), ...win('Week · Sonnet', l.seven_day_sonnet),
+          ...(l.model_scoped ?? []).flatMap((m) => win(`Week · ${m.display_name}`, m)),
+        ],
+      };
+    } finally {
+      clearTimeout(timer);
+      q.close();
+      release?.();
+    }
+  },
 };

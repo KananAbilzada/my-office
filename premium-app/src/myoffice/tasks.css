@@ -347,3 +347,24 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-personal-note { margin-top: 5px; white-space: pre-wrap; font-size: 13px; }
 /* Claude's next-message suggestion: grey italic in the empty input; Tab types it */
 .task-panel .tp-form textarea.tp-suggest::placeholder { font-style: italic; color: var(--muted); opacity: 0.85; }
+
+/* plan usage of the chat's AI: gauge icon (color = fullest limit) and the card it opens */
+.task-panel .tp-tools .tp-usage.lo { color: #60a5fa; }
+.task-panel .tp-tools .tp-usage.mid { color: #fbbf24; }
+.task-panel .tp-tools .tp-usage.hi { color: #f87171; }
+.task-panel .tp-tools .tp-usage[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); }
+.tp-usage.busy svg { opacity: .55; }
+.tp-usage-box { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); font-size: 12px; }
+.tp-usage-box[hidden] { display: none; }
+.tp-u-head { display: flex; align-items: baseline; gap: 8px; }
+.tp-u-head b { font-size: 13px; }
+.tp-u-head small { color: var(--muted); flex: 1; }
+.task-panel .tp-u-head .tp-u-again { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 2px; }
+.tp-u-row { display: grid; grid-template-columns: 92px 1fr 36px; align-items: center; gap: 2px 8px; }
+.tp-u-row i { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.tp-u-row s { display: block; height: 100%; border-radius: 3px; background: #60a5fa; text-decoration: none; }
+.tp-u-row.mid s { background: #fbbf24; }
+.tp-u-row.hi s { background: #f87171; }
+.tp-u-row em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.tp-u-row small { grid-column: 2 / 4; color: var(--muted); font-size: 11px; }
+.tp-u-note { margin: 0; color: var(--muted); }

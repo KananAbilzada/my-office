@@ -463,6 +463,19 @@ export const codex = {
     return { opened: await openUrl(r.authUrl), url: r.authUrl };
   },
   loginState: () => (login ? { done: login.done, error: login.error } : null),
+  // plan limits: Codex reads them from the ChatGPT account itself, no message is sent
+  async usage() {
+    if (!installed()) return { windows: [], note: 'ChatGPT is not connected' };
+    const a = await account();
+    if (!a) return { windows: [], note: 'Not signed in to ChatGPT' };
+    const s = await ensure();
+    const r = await s.call('account/rateLimits/read', { excludeResetCreditDetails: true });
+    const rl = r.rateLimits ?? {};
+    const label = (mins) => (mins === 300 ? '5 hours' : mins === 10080 ? 'Week' : !mins ? 'Limit' : mins % 1440 === 0 ? `${mins / 1440} days` : `${Math.round(mins / 60)} hours`);
+    const win = (w) => (w && typeof w.usedPercent === 'number'
+      ? [{ label: label(w.windowDurationMins), used: w.usedPercent, resetsAt: w.resetsAt ? new Date(w.resetsAt * 1000).toISOString() : null }] : []);
+    return { plan: rl.planType ?? a.plan, windows: [...win(rl.primary), ...win(rl.secondary)] };
+  },
   async models() {
     if (!installed()) return [];
     const s = await ensure();

@@ -29,3 +29,24 @@ export const OTHER_AIS = [
   { id: 'gemini', name: 'Gemini', provider: gemini, engine: "Google's official Antigravity CLI", size: 'about 110 MB', signIn: 'Sign in to Gemini', connect: '＋ Add Gemini…' },
 ];
 export const otherAi = (id) => OTHER_AIS.find((a) => a.id === id) ?? null;
+
+// Plan usage of the chat's AI (the chat panel's usage button): { ai, plan, windows: [{ label, used %, resetsAt }], note }.
+// Each engine reads its own account's limits (no message is sent, no tokens spent). Kept for a minute;
+// fresh (a click on the button) reads again if the answer is older than 10 seconds.
+const usageCache = new Map(); // provider id → { t, value, pending }
+export async function usageOf(model, fresh = false) {
+  const p = providerOf(model);
+  const c = usageCache.get(p.id);
+  const age = c ? Date.now() - c.t : Infinity;
+  if (c?.value && age < (fresh ? 10_000 : 60_000)) return c.value;
+  if (c?.pending) return c.pending;
+  const pending = (async () => {
+    let value;
+    try { value = await p.usage(); } catch (e) { value = { windows: [], note: `Could not read usage: ${String(e?.message ?? e).slice(0, 200)}` }; }
+    value = { ai: p.label, at: new Date().toISOString(), ...value };
+    usageCache.set(p.id, { t: Date.now(), value });
+    return value;
+  })();
+  usageCache.set(p.id, { ...c, pending });
+  return pending;
+}
