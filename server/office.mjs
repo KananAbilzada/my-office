@@ -65,6 +65,58 @@ export function rehberPrompt(projects) {
   return `${fillNames(rules).trim()}\n\n${roster(projects)}\n`;
 }
 
+// ---------- team permissions ----------
+// Claude's permission rules for a project's workers live in <project>/.claude/settings.local.json → "permissions".
+// An agent cannot edit that file itself: Claude's auto mode blocks an agent widening its own permissions. The user lets
+// the team lead (own team) and the Boss (any project) change them, so the office writes the file for them with the
+// set_team_permissions tool. Hooks and other settings in the file are kept; "Bash(sudo *)" always stays denied.
+const KEEP_DENY = ['Bash(sudo *)'];
+const RULE = /^[A-Za-z][\w-]*(\(.+\))?$/;
+
+function setTeamPermissions(project, { allow = [], deny = [], remove_allow = [], remove_deny = [] }) {
+  if (!project?.path) throw new Error('unknown project');
+  const bad = [...allow, ...deny, ...remove_allow, ...remove_deny].filter((r) => typeof r !== 'string' || !RULE.test(r.trim()));
+  if (bad.length) throw new Error(`not a permission rule: ${bad.join(', ')} (examples: "Bash", "Bash(npm run *)", "WebFetch", "mcp__claude-in-chrome")`);
+  const file = path.join(project.path, '.claude', 'settings.local.json');
+  let s = {};
+  try { s = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error(`cannot read ${file}: ${e.message}`); }
+  const perms = { ...(s.permissions ?? {}) };
+  const edit = (list, add, remove) => [...new Set([...(list ?? []).filter((r) => !remove.map((x) => x.trim()).includes(r)), ...add.map((x) => x.trim())])];
+  perms.allow = edit(perms.allow, allow, remove_allow);
+  perms.deny = edit(perms.deny, [...deny, ...KEEP_DENY], remove_deny.filter((r) => !KEEP_DENY.includes(r.trim())));
+  s.permissions = perms;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(s, null, 2)}\n`);
+  return perms;
+}
+
+function permissionsTool({ projects, fixedProject, who }) {
+  const schema = {
+    ...(fixedProject ? {} : { project: z.string().describe('The project id, e.g. "eastbound"') }),
+    allow: z.array(z.string()).optional().describe('Rules to add to "allow", e.g. ["Bash", "WebFetch", "mcp__claude-in-chrome"]'),
+    deny: z.array(z.string()).optional().describe('Rules to add to "deny", e.g. ["Bash(git push --force *)"]'),
+    remove_allow: z.array(z.string()).optional().describe('Rules to take out of "allow"'),
+    remove_deny: z.array(z.string()).optional().describe('Rules to take out of "deny" ("Bash(sudo *)" always stays)'),
+  };
+  return {
+    name: 'set_team_permissions',
+    description: `Changes the Claude permission rules of ${fixedProject ? 'your team' : 'a project team'} (the project's .claude/settings.local.json → permissions.allow / deny), so the workers stop asking the user for those tools. The user gave ${who} this right: use it instead of asking the user to edit the file, and do not try to edit that file yourself (Claude blocks it). Rules use Claude Code's permission syntax: a tool name ("Bash", "Edit", "WebFetch"), a tool with a pattern ("Bash(npm run *)", "WebFetch(domain:example.com)") or an MCP server / tool ("mcp__claude-in-chrome", "mcp__office"). Hooks and other settings are kept. New chats get the rules; tell the user in one line what you changed. Spending, accounts, logins and publishing still need the user's own yes, whatever the rules say.`,
+    schema,
+    run: async (args) => {
+      try {
+        const id = fixedProject ?? args.project;
+        const p = projects.find((x) => x.id === id && !x.error);
+        if (!p) throw new Error(`no project "${id}"`);
+        const perms = setTeamPermissions(p, args);
+        console.log(`🔐 ${who} changed ${id} permissions: +allow ${JSON.stringify(args.allow ?? [])} +deny ${JSON.stringify(args.deny ?? [])} -allow ${JSON.stringify(args.remove_allow ?? [])} -deny ${JSON.stringify(args.remove_deny ?? [])}`);
+        return { text: `Saved ${path.join(p.path, '.claude', 'settings.local.json')}.\nallow: ${JSON.stringify(perms.allow)}\ndeny: ${JSON.stringify(perms.deny)}` };
+      } catch (e) {
+        return { text: `Not changed: ${e.message}`, isError: true };
+      }
+    },
+  };
+}
+
 /**
  * Options for the Claude session: only the assign_task tool, no file/command tools,
  * user and project settings (hooks, plugins, CLAUDE.md) are not loaded.
@@ -87,7 +139,7 @@ export function rehberOptions({ projects, assign }) {
         return { text: `Not sent: ${e.message}`, isError: true };
       }
     },
-  }];
+  }, permissionsTool({ projects, who: 'the Boss' })];
   return {
     systemPrompt: rehberPrompt(projects),
     officeTools,
@@ -104,7 +156,10 @@ export function rehberOptions({ projects, assign }) {
 export function workerOptions({ projects, from, ask }) {
   const p = projects.find((x) => x.id === from.project && !x.error);
   const mates = (p?.people ?? []).filter((x) => x.agent !== 'main' && x.agent !== from.agent);
-  if (!mates.length) return {};
+  // the team lead also sets the team's permission rules (set_team_permissions)
+  const lead = (p?.people ?? []).some((x) => x.agent === from.agent && x.teamLead);
+  const extra = lead ? [permissionsTool({ projects, fixedProject: from.project, who: 'the team lead' })] : [];
+  if (!mates.length) return extra.length ? { officeTools: extra } : {};
   const list = mates.map((x) => `"${x.agent}" = ${x.name} (${x.role})`).join('; ');
   const officeTools = [{
     name: 'ask_teammate',
@@ -122,6 +177,6 @@ export function workerOptions({ projects, from, ask }) {
         return { text: `Not sent: ${e.message}`, isError: true };
       }
     },
-  }];
+  }, ...extra];
   return { officeTools };
 }
