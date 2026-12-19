@@ -286,7 +286,23 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     return '';
   }
 
+  // The project's .claude/agents is a symlink into the office (projects/<id>/agents), so Claude sees those files as
+  // outside the project and asks even in auto / acceptEdits. In those modes the team's own agent files are allowed.
+  const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+  function ownAgentFile(c, input) {
+    if (c.mode !== 'auto' && c.mode !== 'acceptEdits') return false;
+    const file = input?.file_path ?? input?.notebook_path;
+    if (typeof file !== 'string' || !file.endsWith('.md')) return false;
+    try {
+      const real = (p) => { try { return fs.realpathSync(p); } catch { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } };
+      const dir = fs.realpathSync(agentsDir(c.project));
+      const rel = path.relative(dir, real(path.resolve(file)));
+      return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep);
+    } catch { return false; }
+  }
+
   function ask(c, tool, input, opts) {
+    if (EDIT_TOOLS.has(tool) && ownAgentFile(c, input)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
     return new Promise((resolve) => {
       const id = crypto.randomUUID();
       const asker = toolOwner.get(opts.toolUseID) ?? (opts.agentID && agentType.get(opts.agentID)) ?? c.agent;
