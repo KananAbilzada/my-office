@@ -52,8 +52,17 @@ const SUGGEST_WAIT = 15_000;
 // the loop and clears the goal. Claude Code itself only cuts it off after 9 blocks, then starts again on every new message.
 const GOAL_IDLE_LIMIT = 3;
 // a teammate's answer goes into the asker's chat only if its context is below this share of the compaction window
-// (~150k in a 250k window); if it has grown too big, a new chat is opened
+// (~90k in a 150k window); if it has grown too big, a new chat is opened. The same goes for a teammate's follow-up:
+// a thread above this size is not continued, a fresh chat gets a short handover of it (every step re-reads the whole context)
 const BACK_SHARE = 0.6;
+// Project workers' instructions start with this (before their own agent file): what makes a chat expensive.
+// Every step re-reads the whole context, and screenshots / images stay in it until the chat is compacted.
+const CONTEXT_RULES = `# Keep your context small (office rule)
+Every step you take re-reads this whole chat, so everything you put in it is paid for again on every later step. Screenshots and images stay in the chat until it is compacted.
+- Web pages: read them as text (get_page_text, read_page, find, javascript_tool to pull just the fields you need). Take a screenshot only when you must see how something looks, and not as a routine step after every click or inside every browser_batch.
+- Image-heavy or long browsing work (comparing product photos, checking many listings or videos, scrolling feeds, scraping many pages): give it to a sub-agent (Agent tool) with a clear brief, and have it return a short text result (findings, links, file paths). Its screenshots and images stay in its own context, not here.
+- Do not Read many image files into this chat; look at them in a sub-agent, or describe/compare them with a script.
+- Large command or file output: filter it in the command or a script and print only what you need.`;
 const MODES = new Set(['default', 'acceptEdits', 'auto', 'plan']);
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
 // A worker can have several chats (like in Claude): each has its own Claude session and
@@ -104,7 +113,7 @@ function chromeTabHooks() {
 
 // onReply(replyTo, { ok, text, from }): a question asked of a worker is done (ask_teammate) — the answer goes back to the asker
 // modelFor(c): the worker's own model (from the agent file) or null → the office default model
-// compactWindow(): auto-compaction window (in tokens, ≥100000); 200000 if not given
+// compactWindow(): auto-compaction window (in tokens, ≥100000); 150000 if not given
 // effortFor(c): the agent's own effort (agent file / office.json → agentEfforts) or null → the office default
 export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined }) {
   // c.pick: the model picked in the panel for this chat (wins over the agent's own model); if none — the agent's own model, then the office default
@@ -118,7 +127,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const family = want?.replace(/^claude-/, '').split('-')[0];
     return want && !(c.model ?? '').includes(family) ? want : (c.model ?? modelOf(c));
   };
-  const windowOf = () => Math.max(100000, Number(compactWindow()) || 200000);
+  const windowOf = () => Math.max(100000, Number(compactWindow()) || 150000);
   const convs = new Map();     // "project:agent#chat" → { id, project, agent, title, created, t, sessionId, running, mode, chat: [] }
   const pending = new Map();   // request id → { req, resolve, input }
   const toolOwner = new Map(); // tool_use_id → agent_type (from hooks)
@@ -448,17 +457,17 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         promptSuggestions: true,
         // the office's own chats (Boss) are not a project agent: sessionOptions gives the instructions
         // Project workers: Claude Code's full instructions, with the agent's own file at the end (see agentPrompt)
-        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', ...(role.body ? { append: role.body } : {}) } } : {}),
+        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [CONTEXT_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // for non-Claude providers: the worker's instructions, name and office events (in Claude, systemPrompt and hooks do this)
         ...(provider.id !== 'claude' ? {
-          instructions: [identityOf(project, c.agent), role.body].filter(Boolean).join('\n\n'),
+          instructions: [identityOf(project, c.agent), project.office ? '' : CONTEXT_RULES, role.body].filter(Boolean).join('\n\n'),
           agentName: `${project.id}-${c.agent}`,
           ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
         } : {}),
         ...(modelOf(c) ? { model: modelOf(c) } : {}),
-        // a long chat is auto-compacted at the compaction window (office.json → "compactWindow", now 250k): each step re-reads the whole context, a 1M chat costs a lot
+        // a long chat is auto-compacted at the compaction window (office.json → "compactWindow", default 150k): each step re-reads the whole context, a 1M chat costs a lot
         // the office's own chats (Boss) need only their own tools: if the account's claude.ai connectors
         // (Slack, Gmail, Figma...) are loaded, ~100k extra tokens are read on every step
         settings: { autoCompactWindow: windowOf(), ...(project.office ? { disableClaudeAiConnectors: true } : {}), ...(c.fast ? { fastMode: true } : {}) },
@@ -886,11 +895,30 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // ask_teammate: if a request already came from this chat of the asker, that chat continues (not opened as a new task);
     // if not (or the user deleted it), a new chat is opened. { conv, followUp }
     teammateConv(projectId, agent, from) {
+      // the last requests and answers of a big thread, for the fresh chat that continues it
+      const handover = (prev) => {
+        let text = prev.chat.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text)
+          .slice(-6).map((m) => `${m.role === 'user' ? 'Request' : 'Your answer'}:\n${String(m.text).slice(0, 3000)}`).join('\n\n');
+        if (text.length > 12000) text = text.slice(-12000);
+        return `[Office note: this follow-up continues your earlier thread with the same teammate ("${prev.title || 'request'}"). That chat had grown to ~${Math.round((prev.ctx ?? 0) / 1000)}k tokens, so it continues here in a fresh chat to keep each step cheap. The last messages of that thread:\n\n${text}\n\nEnd of the earlier thread. If you need more detail, read the files named there instead of redoing the work.]`;
+      };
       if (!getProject(projectId)) throw new Error('Project not found');
       const prev = convsOf(projectId, agent)
         .filter((c) => c.askedBy?.agent === from.agent && c.askedBy?.conv === from.conv)
         .sort((a, b) => b.t - a.t)[0];
-      if (prev) return { conv: prev.id, followUp: true };
+      if (prev) {
+        // the thread has grown big (and is not working right now): the follow-up starts a fresh chat with a short handover,
+        // so each of its steps does not re-read the whole old thread
+        if (!prev.running && (prev.ctx ?? 0) >= windowOf() * BACK_SHARE) {
+          const c = createConv(projectId, agent);
+          c.askedBy = { agent: from.agent, conv: from.conv };
+          c.carry = handover(prev);
+          save();
+          publishState(c);
+          return { conv: c.id, followUp: true, fresh: true };
+        }
+        return { conv: prev.id, followUp: true };
+      }
       // going back: if this chat of the asker was itself opened by this worker's request (lead asked marketing, marketing writes to lead),
       // the message goes back to the chat the worker sent the request from — if that chat's context hasn't grown too big and it isn't waiting on someone else's answer
       const src = convs.get(convKey(projectId, from.agent, from.conv));

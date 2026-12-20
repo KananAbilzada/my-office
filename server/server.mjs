@@ -107,7 +107,7 @@ const tasks = createTasks({
   modelFor: (c) => (c.project === OFFICE_ID ? officeAgentModel(officeSettings(), c.agent) : agentModel(c.project, c.agent, officeSettings().model)),
   // the agent's own effort (picked on the Map): agents/<agent>.md → effort:, the Boss: office.json → agentEfforts
   effortFor: (c) => agentEffort(officeSettings(), c.project, c.agent),
-  // a long chat is compacted automatically at a ~250k window (so it does not grow to 1M): office.json → "compactWindow"
+  // a long chat is compacted automatically at a ~150k window (each step re-reads the whole context): office.json → "compactWindow"
   compactWindow: () => officeSettings().compactWindow,
   sessionOptions: (c) => (c.project === OFFICE_ID ? rehberOptions({ projects, assign: handoff })
     // a project worker can ask a teammate (usually the lead) for something: ask_teammate
