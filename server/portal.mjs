@@ -44,6 +44,21 @@ export function servePortal(res, pathname, getProject) {
   fs.createReadStream(file).pipe(res);
 }
 
+// The cards on the built page (data-slug="…" in index.html): besides products/<slug>.json, a page may show cards
+// made from other data (e.g. c-<name> candidates, q-<id> question cards); feedback on those is accepted too.
+let pageCache = { file: '', mtime: 0, slugs: new Set() };
+function pageSlugs(dir) {
+  const file = path.join(dir, 'index.html');
+  const mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  if (pageCache.file !== file || pageCache.mtime !== mtime) {
+    let html = '';
+    try { html = fs.readFileSync(file, 'utf8'); } catch { /* no page yet */ }
+    pageCache = { file, mtime, slugs: new Set([...html.matchAll(/data-slug="([a-z0-9][a-z0-9-]{0,80})"/g)].map((m) => m[1])) };
+  }
+  return pageCache.slugs;
+}
+const isCard = (dir, slug) => SLUG.test(slug ?? '') && (fs.existsSync(path.join(dir, 'products', `${slug}.json`)) || pageSlugs(dir).has(slug));
+
 /** Writes the feedback and returns the text to send to the worker: { feedback, text }. */
 export function applyFeedback(project, changes) {
   const dir = dirOf(project);
@@ -54,7 +69,7 @@ export function applyFeedback(project, changes) {
   try { feedback = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error('feedback.json could not be read, nothing was saved'); }
   const at = new Date().toISOString();
   const lines = changes.map(({ slug, verdict = '', note = '' }) => {
-    if (!SLUG.test(slug ?? '') || !fs.existsSync(path.join(dir, 'products', `${slug}.json`))) throw new Error('Product not found, reload the page');
+    if (!isCard(dir, slug)) throw new Error(`Card not found: ${String(slug).slice(0, 90)}, reload the page`);
     if (!Object.hasOwn(VERDICTS, verdict) || typeof note !== 'string' || note.length > 1000) throw new Error('Invalid feedback');
     const n = note.trim();
     if (verdict || n) feedback[slug] = { verdict, note: n, at }; else delete feedback[slug];
