@@ -17,6 +17,7 @@ const SKINS = ['#ecbd96', '#f6cfae', '#d6a07a', '#a56d4a', '#c8956b'];
 const HAIRS = ['#3a2a20', '#6b4a32', '#1d1a1a', '#8e4a2c', '#d8b46a'];
 const MODELS = ['Developer_Male_01', 'Developer_Female_01', 'Developer_Male_02', 'Developer_Female_02', 'Business_Male_02', 'Business_Female_02'];
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const fail = (msg) => { throw new Error(msg); };
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const writeJson = (f, data) => fs.writeFileSync(f, JSON.stringify(data, null, 2) + '\n');
@@ -55,6 +56,15 @@ export function updateOffice(patch) {
       else delete m[agent];
     }
     if (Object.keys(m).length) o.agentModels = m; else delete o.agentModels;
+  }
+  // effort of the office's own agents: { main: "max" }; "inherit" → the office default
+  if (patch.agentEfforts && typeof patch.agentEfforts === 'object') {
+    const m = { ...(o.agentEfforts ?? {}) };
+    for (const [agent, v] of Object.entries(patch.agentEfforts)) {
+      if (!/^[\w-]{1,40}$/.test(agent)) continue;
+      if (EFFORTS.includes(v)) m[agent] = v; else delete m[agent];
+    }
+    if (Object.keys(m).length) o.agentEfforts = m; else delete o.agentEfforts;
   }
   if (o.design && !/^[\w-]{1,40}$/.test(o.design)) fail('design: letters, digits, - and _ only');
   writeJson(OFFICE_FILE, o);
@@ -120,6 +130,7 @@ export function updateAgent(project, agent, patch) {
   if (patch.role !== undefined) person.role = oneLine(patch.role, 60) || person.role;
   if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 2000));
   if (patch.model !== undefined) fmSet(doc.fm, 'model', MODEL_RE.test(patch.model) ? patch.model : 'inherit');
+  if (patch.effort !== undefined) fmSet(doc.fm, 'effort', EFFORTS.includes(patch.effort) ? patch.effort : 'inherit');
 
   if (Array.isArray(patch.sections)) {
     const misplaced = patch.sections.find((s) => isLimitsTitle(s.title));

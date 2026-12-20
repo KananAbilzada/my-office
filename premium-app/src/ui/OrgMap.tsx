@@ -15,7 +15,7 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; model?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string };
+  edit?: { description?: string; model?: string; effort?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
@@ -427,6 +427,7 @@ export function OrgMapButton() {
 }
 
 // ---------- editing (written to files: server/orgedit.mjs) ----------
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const field = 'w-full rounded-md border border-line bg-black/30 px-2 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent/60';
 const label = 'mb-1 mt-3 block text-[11px] font-semibold uppercase tracking-wider text-muted';
 const btn = 'rounded-md px-3 py-1.5 text-[12.5px] font-semibold';
@@ -534,18 +535,26 @@ function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: s
 function ModelPick({ node, onSaved }: { node: OrgNode; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const save = async (model: string) => {
+  // what: 'model' | 'effort'. Effort: agents/<agent>.md → effort:, Boss and Hannah: office.json → agentEfforts
+  const save = async (what: 'model' | 'effort', v: string) => {
     setBusy(true); setErr('');
     try {
-      if (node.edit?.modelAgent) await post('/api/org/office', { patch: { agentModels: { [node.edit.modelAgent]: model } } });
-      else await post('/api/org/agent', { project: node.project!.slice(2), agent: node.agent, patch: { model } });
+      if (node.edit?.modelAgent) await post('/api/org/office', { patch: { [what === 'model' ? 'agentModels' : 'agentEfforts']: { [node.edit.modelAgent]: v } } });
+      else await post('/api/org/agent', { project: node.project!.slice(2), agent: node.agent, patch: { [what]: v } });
       onSaved();
     } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
   };
   return (
     <div className="mb-3">
-      <span className={`${label} !mt-0`}>AI — the model {node.name} uses by default</span>
-      <AiSelect value={node.edit?.model ?? 'inherit'} onChange={save} inherit="Office default" />
+      <span className={`${label} !mt-0`}>AI and effort — what {node.name} uses by default</span>
+      <div className="flex gap-1.5">
+        <div className="min-w-0 flex-1"><AiSelect value={node.edit?.model ?? 'inherit'} onChange={(v) => save('model', v)} inherit="Office default" /></div>
+        <select className={`${field} !w-[104px] shrink-0`} value={node.edit?.effort ?? 'inherit'} onChange={(e) => save('effort', e.target.value)}
+          title="Effort: how hard the AI thinks before answering. Higher = better on hard tasks, but slower and uses more of the plan.">
+          <option value="inherit">Default</option>
+          {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
+        </select>
+      </div>
       {(busy || err) && <div className={`mt-1 text-[11.5px] ${err ? 'text-red-300' : 'text-muted'}`}>{err || 'Saving…'}</div>}
     </div>
   );

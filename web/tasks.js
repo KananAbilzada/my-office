@@ -519,6 +519,36 @@ export function createTaskUI({ findPerson }) {
     modelSel.blur();
   };
 
+  // chat effort (low…max): the first option is the worker's own (Map) — applies from the next message
+  const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const effortSel = el('select', 'tp-model tp-effort');
+  effortSel.title = 'Effort for this chat: how hard the AI thinks before answering (the first one is the worker\'s own) — applies from the next message';
+  effortSel.style.flex = '0 0 auto';
+  modelSel.after(effortSel);
+  let effortOpts = '';
+  function renderEffortSel(st, locked) {
+    const own = st.ownEffort || 'default';
+    if (own !== effortOpts) {
+      effortOpts = own;
+      const first = el('option', null, `${own}`);
+      first.value = '';
+      first.title = 'The worker\'s own effort';
+      effortSel.replaceChildren(first, ...EFFORTS.filter((e) => e !== own).map((e) => { const o = el('option', null, e); o.value = e; return o; }));
+    }
+    if (document.activeElement !== effortSel) effortSel.value = st.effortPick && st.effortPick !== own ? st.effortPick : '';
+    effortSel.disabled = locked;
+    effortSel.hidden = st.caps?.effort === false;
+  }
+  effortSel.onchange = async () => {
+    if (!open) return;
+    const target = { project: open.project, agent: open.agent };
+    try {
+      const r = await api('/api/conv/effort', { ...target, conv: open.conv, effort: effortSel.value || null });
+      if (r.conv && isOpen(target.project, target.agent) && r.conv !== open.conv) showConv(r.conv);
+    } catch (e) { flash(e.message); renderPanel(); }
+    effortSel.blur();
+  };
+
   // plan usage of the chat's AI (whichever model is picked above): the icon's color shows the fullest limit,
   // a click opens each limit (5 hours, week...) with how much is used and when it resets. The engine reads it, no tokens spent.
   const usageBtn = el('button', 'tp-ibtn tp-usage');
@@ -526,7 +556,7 @@ export function createTaskUI({ findPerson }) {
   usageBtn.setAttribute('aria-label', 'Plan usage');
   usageBtn.setAttribute('aria-expanded', 'false');
   usageBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></svg>';
-  modelSel.after(usageBtn);
+  effortSel.after(usageBtn);
   const usageBox = el('div', 'tp-usage-box');
   usageBox.hidden = true;
   modelSel.parentElement.after(usageBox);
@@ -828,6 +858,7 @@ export function createTaskUI({ findPerson }) {
     const mInfo = lg?.model ? { model: lg.model, effort: lg.effort, guess: lg.modelGuess } : st.model ? { model: st.model, effort: st.effort } : null;
     const model = mInfo ? ` · ${modelName(mInfo.model)}${mInfo.effort ? ` (${mInfo.effort})` : ''}` : '';
     renderModelSel(st, !!shownLog); // a handed-off task's model comes from the sender's session, it can't be changed here
+    renderEffortSel(st, !!shownLog);
     renderUsage(st);
     const others = convsOf(project, agent).filter((s) => s.conv !== conv && s.running).length;
     const turn = st.turn ?? st.running; // older servers have no "turn"

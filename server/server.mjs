@@ -23,7 +23,7 @@ import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
 import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySession } from './agentlog.mjs';
-import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel } from './office.mjs';
+import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel, agentEffort } from './office.mjs';
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
 import { servePortal, applyFeedback } from './portal.mjs';
@@ -105,6 +105,8 @@ const tasks = createTasks({
   defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome }; },
   // the worker's own model (agents/<agent>.md → model:; "inherit" → the model in office.json). Boss: office.json → agentModels.main
   modelFor: (c) => (c.project === OFFICE_ID ? officeAgentModel(officeSettings(), c.agent) : agentModel(c.project, c.agent, officeSettings().model)),
+  // the agent's own effort (picked on the Map): agents/<agent>.md → effort:, the Boss: office.json → agentEfforts
+  effortFor: (c) => agentEffort(officeSettings(), c.project, c.agent),
   // a long chat is compacted automatically at a ~250k window (so it does not grow to 1M): office.json → "compactWindow"
   compactWindow: () => officeSettings().compactWindow,
   sessionOptions: (c) => (c.project === OFFICE_ID ? rehberOptions({ projects, assign: handoff })
@@ -414,7 +416,7 @@ async function handleApi(req, res, pathname) {
         const office = officeSettings().model;
         const agent = checkAgent(b.project, b.agent);
         const model = (b.project === OFFICE_ID ? officeAgentModel(officeSettings(), agent) : agentModel(b.project, agent, office)) ?? office ?? null;
-        return json(res, 200, { ownModel: model, caps: providerOf(model).caps });
+        return json(res, 200, { ownModel: model, ownEffort: agentEffort(officeSettings(), b.project, agent) ?? officeSettings().effort ?? null, caps: providerOf(model).caps });
       }
       // the user clicked “＋ Add ChatGPT” / “＋ Add Gemini”: the engine is installed and sign-in opens in the browser
       case '/api/ai/connect': {
@@ -434,6 +436,8 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
+      case '/api/conv/effort':
+        return json(res, 200, { ok: true, ...tasks.setEffort(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.effort === 'string' && b.effort ? b.effort : null) });
       case '/api/conv/delete':
         tasks.removeConv(b.project, b.agent, convId(b.conv));
         return json(res, 200, { ok: true });

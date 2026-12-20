@@ -29,6 +29,23 @@ export function officeAgentModel(settings, agent) {
   return typeof m === 'string' && m && m !== 'inherit' ? m : null;
 }
 
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const effortOk = (e) => (typeof e === 'string' && EFFORTS.includes(e) ? e : null);
+
+/**
+ * The agent's own effort (thinking level), null → the office default (office.json → "effort").
+ * Office agents (Boss, Hannah): office.json → "agentEfforts"; workers: agents/<agent>.md → "effort:".
+ */
+export function agentEffort(settings, projectId, agent) {
+  if (projectId === OFFICE_ID) return effortOk(settings?.agentEfforts?.[agent]);
+  if (!agent || agent === 'main') return null;
+  try {
+    const text = fs.readFileSync(path.join(agentsDir(projectId), `${agent}.md`), 'utf8');
+    const fm = text.match(/^---\s*\n([\s\S]*?)\n---/)?.[1] ?? '';
+    return effortOk(fm.match(/^effort:\s*["']?(\w+)/m)?.[1]);
+  } catch { return null; }
+}
+
 /**
  * The worker's own model (agents/<agent>.md → "model:"), so it is used in a direct chat too.
  * null for "inherit" or when missing (the office default model). If it says "opus" and the office model is Opus, that version stays.

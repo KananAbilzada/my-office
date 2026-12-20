@@ -9,7 +9,7 @@ import { ROOT, agentsDir } from './lib.mjs';
 import { officeSettings } from './building.mjs';
 import { fillNames } from './names.mjs';
 import { providerOf } from './providers/index.mjs';
-import { officeAgentModel } from './office.mjs';
+import { officeAgentModel, agentEffort } from './office.mjs';
 import { parseAgent, isLimitsTitle, limitLines, readOfficeRules, listTemplates, listDesigns } from './orgedit.mjs';
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -93,8 +93,8 @@ export function buildOrg({ projects, states = [] }) {
   nodes.push({
     id: 'rehber', kind: 'boss', name: settings.bossName || main?.name || 'Boss', role: 'Boss of the whole office', color: main?.shirt ?? '#2b2f3a',
     summary: 'Tied to no project. Takes the task, picks which project and worker it belongs to and sends it with assign_task; the worker starts at once.',
-    model: officeAgentModel(settings, 'main') ?? model, effort, rulesFile: 'office/rehber.md',
-    edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber'), model: officeAgentModel(settings, 'main') ?? 'inherit', modelAgent: 'main' },
+    model: officeAgentModel(settings, 'main') ?? model, effort: agentEffort(settings, 'office', 'main') ?? effort, rulesFile: 'office/rehber.md',
+    edit: { rulesOf: 'rehber', sections: readOfficeRules('rehber'), model: officeAgentModel(settings, 'main') ?? 'inherit', effort: agentEffort(settings, 'office', 'main') ?? 'inherit', modelAgent: 'main' },
     rules: rehber.sections,
     limits: ['Does not write code, read files or run commands', 'Does not do project work itself — gives it to a worker', 'Sends no one to a project that is not in the list (e.g. a room that is not connected)'],
     access: [
@@ -165,6 +165,7 @@ export function buildOrg({ projects, states = [] }) {
         edit: {
           description: md.fm.description ?? '',
           model: md.fm.model ?? 'inherit',
+          effort: md.fm.effort ?? 'inherit',
           limits: limitLines(doc),
           sections: doc.sections.filter((s) => !isLimitsTitle(s.title)),
         },

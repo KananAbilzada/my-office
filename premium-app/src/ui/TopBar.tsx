@@ -25,7 +25,8 @@ const RestartIcon = ({ spin }: { spin?: boolean }) => (
   </svg>
 );
 
-/** Settings → restart the office server (the launchd service): e.g. after the server code changes. */
+/** Settings → ↻ icon: restarts the office server (the launchd service), e.g. after the server code changes.
+ *  Hover shows what it does; if chats are working it asks first. The page reloads by itself. */
 function RestartServer() {
   const [state, setState] = useState<'idle' | 'confirm' | 'restarting' | 'error'>('idle');
   const [busy, setBusy] = useState(0);
@@ -48,31 +49,41 @@ function RestartServer() {
   };
 
   const click = async () => {
-    if (state === 'confirm') return restart();
     if (state === 'restarting') return;
+    if (state !== 'idle') return setState('idle');
     try {
       const s = await post('/api/service');
-      if (!s.service) throw new Error('The server was started by hand (npm start), not as the service: restart it there.');
+      if (!s.service) throw new Error('Started by hand (npm start), not as the service: restart it there.');
       setBusy(s.busy);
       if (s.busy) setState('confirm'); else await restart();
     } catch (e) { setError((e as Error).message); setState('error'); }
   };
 
-  const label = state === 'restarting' ? 'Restarting…' : state === 'confirm' ? `Restart anyway` : 'Restart server';
+  const tip = state === 'restarting' ? 'Restarting…' : 'Restart server';
   return (
-    <div className="mt-3 border-t border-line pt-3">
-      <div className="flex gap-1.5">
-        <button onClick={click} disabled={state === 'restarting'}
-          className={`flex flex-1 items-center justify-center gap-2 rounded-md py-1.5 font-semibold disabled:opacity-60 ${state === 'confirm' ? 'bg-amber-500/25 text-amber-200 hover:bg-amber-500/35' : 'bg-white/6 hover:bg-white/12'}`}
-          title="Restarts the office server (e.g. after the server code changes). The page reloads by itself.">
-          <RestartIcon spin={state === 'restarting'} />{label}
-        </button>
-        {state === 'confirm' && (
-          <button onClick={() => setState('idle')} className="rounded-md bg-white/6 px-2.5 hover:bg-white/12" title="Cancel">✕</button>
-        )}
+    <div className="mt-2">
+      <div className="flex items-center justify-between">
+        <span>Server</span>
+        <div className="group relative">
+          <button onClick={click} disabled={state === 'restarting'} aria-label={tip}
+            className={`flex h-7 w-7 items-center justify-center rounded-md hover:bg-white/12 ${state === 'restarting' ? 'text-accent' : ''}`}>
+            <RestartIcon spin={state === 'restarting'} />
+          </button>
+          <div className="pointer-events-none absolute right-0 top-8 z-50 whitespace-nowrap rounded-md bg-black/85 px-2 py-1 text-[11.5px] opacity-0 transition-opacity group-hover:opacity-100">
+            {tip}
+          </div>
+        </div>
       </div>
-      {state === 'confirm' && <div className="mt-1.5 text-[11.5px] text-amber-200/90">⚠ {busy} chat{busy > 1 ? 's are' : ' is'} working now and will be cut off.</div>}
-      {state === 'error' && <div className="mt-1.5 text-[11.5px] text-red-300">✖ {error}</div>}
+      {state === 'confirm' && (
+        <div className="mt-1.5 text-[11.5px]">
+          <div className="mb-1.5 text-amber-200/90">⚠ {busy} chat{busy > 1 ? 's are' : ' is'} working and will be cut off.</div>
+          <div className="flex gap-1.5">
+            <button onClick={restart} className="flex-1 rounded-md bg-amber-500/25 py-1 font-semibold text-amber-200 hover:bg-amber-500/35">Restart</button>
+            <button onClick={() => setState('idle')} className="flex-1 rounded-md bg-white/6 py-1 hover:bg-white/12">Cancel</button>
+          </div>
+        </div>
+      )}
+      {state === 'error' && <button onClick={() => setState('idle')} className="mt-1.5 w-full text-left text-[11.5px] text-red-300" title="Close">✖ {error}</button>}
     </div>
   );
 }

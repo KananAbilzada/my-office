@@ -105,9 +105,12 @@ function chromeTabHooks() {
 // onReply(replyTo, { ok, text, from }): a question asked of a worker is done (ask_teammate) — the answer goes back to the asker
 // modelFor(c): the worker's own model (from the agent file) or null → the office default model
 // compactWindow(): auto-compaction window (in tokens, ≥100000); 200000 if not given
-export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, compactWindow = () => undefined }) {
+// effortFor(c): the agent's own effort (agent file / office.json → agentEfforts) or null → the office default
+export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined }) {
   // c.pick: the model picked in the panel for this chat (wins over the agent's own model); if none — the agent's own model, then the office default
   const modelOf = (c) => c.pick ?? modelFor(c) ?? defaults().model ?? null;
+  // effort the same way: picked for this chat → the agent's own → the office default
+  const effortOf = (c) => c.effortPick ?? effortFor(c) ?? defaults().effort ?? null;
   // which AI the chat's current session is on (if no session — the AI of the picked model)
   const sessionProvider = (c) => (c.sessionId ? PROVIDERS[c.provider ?? 'claude'] : null) ?? providerOf(modelOf(c));
   const shownModel = (c) => {
@@ -135,7 +138,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         id, project, agent, title: s.title ?? titleOf(chat.find((m) => m.role === 'user')?.text),
         created, t: s.t ?? chat.at(-1)?.t ?? created,
         sessionId: s.sessionId ?? null, forkAt: s.forkAt ?? null, running: null,
-        model: s.model ?? null, provider: s.provider ?? null, pick: s.pick ?? null, fast: !!s.fast, mode: MODES.has(s.mode) ? s.mode : 'default',
+        model: s.model ?? null, provider: s.provider ?? null, pick: s.pick ?? null, effortPick: s.effortPick ?? null, fast: !!s.fast, mode: MODES.has(s.mode) ? s.mode : 'default',
         chat: chat.map((m) => ({ ...m, agent: m.agent ?? agent, conv: id })), queue: [],
         // the process died while running in the background (the office restarted): the helpers were left unfinished
         interrupted: mergeHelpers(s.interrupted, s.helpersLive),
@@ -170,6 +173,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.ctx ? { ctx: s.ctx } : {}),
         ...(s.account ? { account: s.account } : {}),
         ...(s.pick ? { pick: s.pick } : {}),
+        ...(s.effortPick ? { effortPick: s.effortPick } : {}),
         ...(s.provider && s.provider !== 'claude' ? { provider: s.provider } : {}),
         ...(s.fast ? { fast: true } : {}),
         ...(s.suggestion ? { suggestion: s.suggestion } : {}),
@@ -240,7 +244,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // running: the Claude process is running; turn: a reply is being written; helpers: helpers running in the background
     running: !!c.running, turn: !!c.turn, helpers: c.helpers ?? [], hasSession: !!c.sessionId, session: c.sessionId ?? null, mode: c.mode, queued: c.queue.length,
     // c.model: the model Claude last reported; if the agent file names another family (e.g. sonnet), the next run will use that
-    model: shownModel(c), effort: defaults().effort ?? null,
+    // effort: what the next message runs with; effortPick: picked for this chat (null — the agent's own); ownEffort: used if nothing is picked
+    model: shownModel(c), effort: effortOf(c), effortPick: c.effortPick ?? null, ownEffort: effortFor(c) ?? defaults().effort ?? null,
     // pick: the model picked in the panel for this chat (null — the agent's own model); ownModel: the model used if nothing is picked
     pick: c.pick ?? null, ownModel: modelFor(c) ?? defaults().model ?? null,
     // fast: ⚡ is on in the panel; fastState/fastWhy: the real state Claude reports (on/off/cooldown and why it isn't working)
@@ -458,7 +463,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         // (Slack, Gmail, Figma...) are loaded, ~100k extra tokens are read on every step
         settings: { autoCompactWindow: windowOf(), ...(project.office ? { disableClaudeAiConnectors: true } : {}), ...(c.fast ? { fastMode: true } : {}) },
         ...(project.office ? { strictMcpConfig: true } : {}),
-        ...((defaults().effort ?? role.effort) ? { effort: defaults().effort ?? role.effort } : {}),
+        ...(effortOf(c) ? { effort: effortOf(c) } : {}),
         // Claude in Chrome (your Chrome browser): like "claude --chrome" in the terminal — in every chat, Boss and helpers included.
         // turned off with office.json → "chrome": false
         ...(defaults().chrome !== false ? { extraArgs: { chrome: null }, hooks: chromeTabHooks() } : {}),
@@ -930,6 +935,17 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       c.pick = model ?? null;
       const name = modelOf(c) ?? 'default model';
       say(c, 'note', `🧠 Model: ${name}${model ? '' : ' (the worker\'s own model)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
+      publishState(c);
+      return { conv: c.id };
+    },
+    // effort for this chat (low…max): from the next message; null — back to the agent's own effort
+    setEffort(projectId, agent, convId, effort) {
+      if (effort != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) throw new Error('No such effort');
+      const c = conv(projectId, agent, convId);
+      if ((c.effortPick ?? null) === (effort ?? null)) return { conv: c.id };
+      c.effortPick = effort ?? null;
+      save();
+      say(c, 'note', `🎚 Effort: ${effortOf(c) ?? 'default'}${effort ? '' : ' (the worker\'s own)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
       publishState(c);
       return { conv: c.id };
     },
