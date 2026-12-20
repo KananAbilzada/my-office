@@ -109,6 +109,88 @@ export function renderMarkdown(text) {
   return out.join('');
 }
 
+// ---------- copy ----------
+// Lists are flex <div>s, so the browser's own copy puts "1." and the item's text on separate lines with empty
+// lines between them. When the copied part touches a rendered reply (.md), the plain text is built here instead:
+// "1. text" on one line, "• " for bullets, one empty line between paragraphs, tables as "a | b".
+const SKIP = new Set(['BUTTON', 'svg', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT']);
+const PARA = new Set(['P', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'HR']);
+const BLOCK = new Set(['DIV', 'LI', 'UL', 'OL', 'TR', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'DETAILS', 'SUMMARY']);
+
+export function plainText(root) {
+  let out = '';
+  const gap = (n) => { // make the text end with n line breaks (none at the very start)
+    if (!out) return;
+    out = out.replace(/[ \t]+$/, '');
+    const have = /\n*$/.exec(out)[0].length;
+    if (have < n) out += '\n'.repeat(n - have);
+  };
+  const walk = (node, pre) => {
+    if (node.nodeType === 3) {
+      const t = pre ? node.data : node.data.replace(/\s+/g, ' ');
+      out += /\n$/.test(out) && !pre ? t.replace(/^ /, '') : t;
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+    const tag = node.tagName;
+    if (tag && SKIP.has(tag)) return;
+    if (tag === 'BR') { out += '\n'; return; }
+    const cls = node.classList;
+    if (cls?.contains('md-li')) {
+      gap(1);
+      out += '  '.repeat(Number(node.style.getPropertyValue('--d')) || 0);
+      for (const c of node.childNodes) {
+        walk(c, pre);
+        if (c.classList?.contains('md-mark')) out += ' ';
+      }
+      gap(1);
+      return;
+    }
+    if (tag === 'TD' || tag === 'TH') {
+      if (node.previousElementSibling) out += ' | ';
+      for (const c of node.childNodes) walk(c, pre);
+      return;
+    }
+    if (tag === 'HR') { gap(2); out += '---'; gap(2); return; }
+    const para = (tag && PARA.has(tag)) || cls?.contains('md-list') || cls?.contains('md');
+    const block = para || (tag && BLOCK.has(tag));
+    if (block) gap(para ? 2 : 1);
+    for (const c of node.childNodes) walk(c, pre || tag === 'PRE');
+    if (block) gap(para ? 2 : 1);
+  };
+  walk(root, false);
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+if (typeof document !== 'undefined' && !globalThis.__mdCopy) {
+  globalThis.__mdCopy = true;
+  document.addEventListener('copy', (e) => {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+    const range = sel.getRangeAt(0);
+    const anc = range.commonAncestorContainer;
+    const ancEl = anc.nodeType === 1 ? anc : anc.parentElement;
+    if (ancEl?.closest('textarea, input, [contenteditable="true"]')) return;
+    const frag = range.cloneContents();
+    if (!ancEl?.closest('.md') && !frag.querySelector?.('.md')) return;
+    // keep the item's marker and indent when the copy starts inside one list item
+    const li = ancEl?.closest('.md-li');
+    let root = frag;
+    if (li) {
+      const wrap = li.cloneNode(false);
+      wrap.append(frag);
+      root = wrap;
+    }
+    const text = plainText(root);
+    if (!text) return;
+    const box = document.createElement('div');
+    box.append(range.cloneContents());
+    e.clipboardData.setData('text/plain', text);
+    e.clipboardData.setData('text/html', box.innerHTML);
+    e.preventDefault();
+  });
+}
+
 /** Ready element: <div class="md">…</div> */
 export function markdownEl(text, cls = '') {
   const d = document.createElement('div');
