@@ -66,6 +66,18 @@ export function updateOffice(patch) {
     }
     if (Object.keys(m).length) o.agentEfforts = m; else delete o.agentEfforts;
   }
+  // an AI's plan limit: wait and continue by itself (default on)
+  if (typeof patch.limitResume === 'boolean') { if (patch.limitResume) delete o.limitResume; else o.limitResume = false; }
+  // the backup AI of the office's own agents at their AI's plan limit: { main: "gemini/..." }; "inherit" → none (off)
+  if (patch.agentLimitFallbacks && typeof patch.agentLimitFallbacks === 'object') {
+    const m = { ...(o.agentLimitFallbacks ?? {}) };
+    for (const [agent, v] of Object.entries(patch.agentLimitFallbacks)) {
+      if (!/^[\w-]{1,40}$/.test(agent)) continue;
+      if (typeof v === 'string' && v !== 'inherit' && MODEL_RE.test(v)) m[agent] = v;
+      else delete m[agent];
+    }
+    if (Object.keys(m).length) o.agentLimitFallbacks = m; else delete o.agentLimitFallbacks;
+  }
   if (o.design && !/^[\w-]{1,40}$/.test(o.design)) fail('design: letters, digits, - and _ only');
   writeJson(OFFICE_FILE, o);
   return o;
@@ -131,6 +143,11 @@ export function updateAgent(project, agent, patch) {
   if (patch.description !== undefined) fmSet(doc.fm, 'description', oneLine(patch.description, 2000));
   if (patch.model !== undefined) fmSet(doc.fm, 'model', MODEL_RE.test(patch.model) ? patch.model : 'inherit');
   if (patch.effort !== undefined) fmSet(doc.fm, 'effort', EFFORTS.includes(patch.effort) ? patch.effort : 'inherit');
+  // the backup AI at the plan limit (office.mjs → agentLimitFallback): not set (off) unless picked
+  if (patch.limitFallback !== undefined) {
+    if (typeof patch.limitFallback === 'string' && patch.limitFallback !== 'inherit' && MODEL_RE.test(patch.limitFallback)) fmSet(doc.fm, 'limitFallback', patch.limitFallback);
+    else doc.fm = doc.fm.filter(([k]) => k !== 'limitFallback');
+  }
 
   if (Array.isArray(patch.sections)) {
     const misplaced = patch.sections.find((s) => isLimitsTitle(s.title));

@@ -23,7 +23,7 @@ import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
 import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySession } from './agentlog.mjs';
-import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel, agentEffort } from './office.mjs';
+import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel, agentEffort, agentLimitFallback, officeAgentLimitFallback } from './office.mjs';
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
 import { servePortal, applyFeedback } from './portal.mjs';
@@ -102,7 +102,10 @@ const tasks = createTasks({
   getProject: (id) => (id === OFFICE_ID ? officeProject() : projects.find((p) => p.id === id && !p.error)),
   storeFile: path.join(RUNTIME, 'tasks.json'),
   // default model and effort: office.json → "model", "effort" (read again on every task)
-  defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome }; },
+  // limitResume: when an AI hits its plan limit, wait for the reset and continue (tasks.mjs → onLimit; office settings on the Map)
+  defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome, limitResume: o.limitResume }; },
+  // the AI this worker moves to at its AI's plan limit (off unless set for the worker: Map → the worker → Edit)
+  limitFallbackFor: (c) => (c.project === OFFICE_ID ? officeAgentLimitFallback(officeSettings(), c.agent) : agentLimitFallback(c.project, c.agent)),
   // the worker's own model (agents/<agent>.md → model:; "inherit" → the model in office.json). Boss: office.json → agentModels.main
   modelFor: (c) => (c.project === OFFICE_ID ? officeAgentModel(officeSettings(), c.agent) : agentModel(c.project, c.agent, officeSettings().model)),
   // the agent's own effort (picked on the Map): agents/<agent>.md → effort:, the Boss: office.json → agentEfforts

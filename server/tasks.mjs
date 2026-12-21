@@ -9,7 +9,7 @@
 // - The project's own settings (agents, CLAUDE.md, hooks, permissions) load as in the terminal.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { PROVIDERS, providerOf } from './providers/index.mjs';
+import { PROVIDERS, providerOf, usageOf } from './providers/index.mjs';
 import { claudeAccount } from './providers/accounts.mjs';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
@@ -44,6 +44,41 @@ function identityOf(project, agent) {
 // Errors about the Claude account (the error field of the SDK assistant message): we tell the user what to do
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'verification_required']);
 const AUTH_TEXT = 'Claude sign-in needed: the sign-in expired or the account was signed out. 🕸 Map → You → Edit → “AI accounts” → Claude → “Sign in” (or “Change account”), then send the message again.';
+
+// ---------- AI plan limits ----------
+// When a chat's AI hits its plan limit (Claude's 5-hour / weekly limit, the ChatGPT or Google AI plan quota), the work used to
+// stop until someone wrote again — at night nobody does. Now the office keeps the chat waiting and continues it by itself:
+// at the reset time read from the AI account (+ a short margin), or at once on the worker's backup AI if one is set for that
+// worker (limitFallbackFor: agent file → "limitFallback:", off by default; back to the first AI after its reset).
+// office.json → "limitResume": false turns the waiting off (then a worker with no backup AI just stops).
+// The wait is saved in tasks.json, so a restart of the office does not lose it.
+const LIMIT_MARGIN = 90_000; // after the reset we wait this much more, the account's counter is not always on time
+const LIMIT_RETRY = [30, 60, 120].map((m) => m * 60_000); // no reset time known: try again after this long (grows on each try)
+const BUSY_RETRY = 10 * 60_000; // the AI was overloaded (not a plan limit): try again after this long
+const LIMIT_CHECK = 30_000; // how often waiting chats are checked (a timer would stop while the Mac sleeps)
+const LIMIT_PROMPT = '[Office note: your previous reply was cut off by the AI plan\'s usage limit. The office waited for the limit to reset (or moved this chat to another AI) and now sends this automatically — nobody wrote a new message. Continue the task from where you stopped; do not start over and do not redo finished steps. If background helpers were stopped, continue them as noted. If the task was already finished, give your final answer again in short.]';
+// unix seconds / ms / ISO text → ms
+const toMs = (v) => (typeof v === 'number' && v > 0 ? (v < 1e12 ? v * 1000 : v)
+  : typeof v === 'string' ? (/^\d+$/.test(v) ? toMs(Number(v)) : Date.parse(v) || null) : null);
+// "Resets in 4h24m24s", "resets in 2 hours" → the time it resets
+function resetFromText(text) {
+  const m = String(text ?? '').match(/resets?\s+in\s+((?:\d+\s*[dhms][a-z]*[\s,]*)+)/i);
+  if (!m) return null;
+  let ms = 0;
+  for (const [, n, u] of m[1].matchAll(/(\d+)\s*([dhms])/gi)) ms += Number(n) * { d: 864e5, h: 36e5, m: 6e4, s: 1e3 }[u.toLowerCase()];
+  return ms ? Date.now() + ms : null;
+}
+// when the AI account's full window resets (read from the account itself; null if unknown)
+async function limitReset(model, hint) {
+  if (hint && hint > Date.now()) return hint;
+  try {
+    const u = await usageOf(model, true);
+    const full = (u.windows ?? []).filter((w) => w.used >= 95).map((w) => toMs(w.resetsAt)).filter((t) => t && t > Date.now());
+    if (full.length) return Math.max(...full);
+  } catch {}
+  return null;
+}
+const clock = (t) => new Date(t).toLocaleString('en-GB', { ...(t - Date.now() > 20 * 36e5 ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
 
 // after a reply ends, we wait at most this long for Claude's next-message suggestion (prompt_suggestion)
 const SUGGEST_WAIT = 15_000;
@@ -114,8 +149,9 @@ function chromeTabHooks() {
 // onReply(replyTo, { ok, text, from }): a question asked of a worker is done (ask_teammate) — the answer goes back to the asker
 // modelFor(c): the worker's own model (from the agent file) or null → the office default model
 // compactWindow(): auto-compaction window (in tokens, ≥100000); 150000 if not given
+// limitFallbackFor(c): the AI this chat moves to at its AI's plan limit (null: wait for the reset)
 // effortFor(c): the agent's own effort (agent file / office.json → agentEfforts) or null → the office default
-export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined }) {
+export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined, limitFallbackFor = () => null }) {
   // c.pick: the model picked in the panel for this chat (wins over the agent's own model); if none — the agent's own model, then the office default
   const modelOf = (c) => c.pick ?? modelFor(c) ?? defaults().model ?? null;
   // effort the same way: picked for this chat → the agent's own → the office default
@@ -162,6 +198,10 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         account: s.account ?? null, // which AI account the chat's last message went with (run → did the account change)
         fromSession: s.fromSession ?? null, // opened from an old chat (a copy of another Claude session)
         ctx: s.ctx ?? (s.sessionId ? lastContext(s.sessionId) : null), // the chat's last context size (tokens)
+        // waiting for an AI plan limit: { provider, at, tries } — continued at "at" (a continue that was running when the office
+        // closed is tried again: fired is dropped). limitBack: moved to another AI, back to { pick } after "at"
+        limit: s.limit ? { provider: s.limit.provider, at: s.limit.at, tries: s.limit.tries ?? 1 } : null,
+        limitBack: s.limitBack ?? null,
       });
     }
   } catch {} // the file doesn't exist yet
@@ -186,6 +226,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.provider && s.provider !== 'claude' ? { provider: s.provider } : {}),
         ...(s.fast ? { fast: true } : {}),
         ...(s.suggestion ? { suggestion: s.suggestion } : {}),
+        ...(s.limit ? { limit: s.limit } : {}),
+        ...(s.limitBack ? { limitBack: s.limitBack } : {}),
       }]));
       // chats may hold project data: the file is readable only by your user
       fs.writeFileSync(storeFile, JSON.stringify(data, null, 1), { mode: 0o600 });
@@ -265,6 +307,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     ctx: c.ctx ?? null, compactAt: windowOf(),
     // the next message Claude guesses (like in Claude Code): a grey placeholder in the input box, accepted with Tab
     suggestion: c.suggestion ?? null,
+    // waiting for an AI plan limit: when the office continues the chat by itself
+    limit: c.limit && !c.limit.fired ? { at: c.limit.at, ai: PROVIDERS[c.limit.provider]?.label ?? c.limit.provider } : null,
     ...(c.fromTask ? { fromTask: c.fromTask } : {}),
     ...(c.fromSession ? { fromSession: c.fromSession } : {}),
   });
@@ -407,6 +451,15 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const project = getProject(c.project);
     c.suggestion = null; // a new message went out: the old suggestion no longer fits
     if (!alreadyShown) say(c, 'user', prompt, { uuid, ...shown(images) });
+    // the chat was moved to another AI for a plan limit and the first AI's limit has reset: back to it
+    if (c.limitBack && Date.now() >= c.limitBack.at) {
+      const back = c.limitBack;
+      c.limitBack = null;
+      if ((c.pick ?? null) === back.to) {
+        c.pick = back.pick;
+        say(c, 'note', `↩ Back to ${PROVIDERS[back.provider]?.label ?? back.provider}: its plan limit has reset`);
+      }
+    }
 
     // another AI was picked: its session is separate. A new session opens, and the chat's content is passed once with the first message
     const provider = providerOf(modelOf(c));
@@ -476,6 +529,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         // Claude in Chrome (your Chrome browser): like "claude --chrome" in the terminal — in every chat, Boss and helpers included.
         // turned off with office.json → "chrome": false
         ...(defaults().chrome !== false ? { extraArgs: { chrome: null }, hooks: chromeTabHooks() } : {}),
+        // Claude's own timers (CronCreate, /loop) live only while the process is open; an office chat closes after each reply,
+        // so they never fire. Waiting for a plan limit is the server's job (limit → resume)
+        disallowedTools: ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup'],
         ...sessionOptions(c, project),
       },
     });
@@ -500,6 +556,10 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // if another Claude message follows a tool-less message within the same reply, the Stop hook sent it back)
     let goalIdle = 0, goalMsg = null;
     let authFailed = false;
+    // the AI plan limit stopped this reply: { text, hint (reset time), busy (overloaded, not a limit) } — handled when the process ends
+    let limited = null;
+    let resetHint = null; // Claude reports its limit's reset time (rate_limit_event) before the error
+    const runModel = modelOf(c);
     // the reply ended and no helper is left: we wait a bit and close the process (a helper's notice may start a new reply)
     let closeTimer = null;
     // the suggestion comes a bit after result: the process stays open until then (at most SUGGEST_WAIT ms)
@@ -560,7 +620,10 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           c.fastWhy = m.fast_mode_disabled_reason ?? null;
           publishState(c);
         }
-        if (m.type === 'system' && m.subtype === 'init') {
+        if (m.type === 'rate_limit_event') {
+          const i = m.rate_limit_info ?? {};
+          if (i.status === 'rejected') resetHint = toMs(i.resetsAt);
+        } else if (m.type === 'system' && m.subtype === 'init') {
           if (m.model && m.model !== c.model) c.model = m.model;
           // a helper's notice arrived and Claude started a new reply itself
           if (!c.turn) { clearTimeout(closeTimer); c.turn = true; }
@@ -584,6 +647,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           const text = m.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
           // the sign-in expired or the account was signed out: Claude writes this as an English "reply", then the process exits with code 1
           if (AUTH_ERRORS.has(m.error)) { authFailed = true; say(c, 'error', AUTH_TEXT); }
+          // the plan limit ("You've hit your limit · resets 3am") or Claude overloaded after its own retries: not a reply
+          else if (m.error === 'rate_limit' || m.error === 'overloaded') limited = { text, hint: resetHint, busy: m.error === 'overloaded' };
           else if (text) say(c, 'assistant', text);
           // the SDK may send the blocks of one Claude message separately (same message.id): we count by id
           if (m.message.content.some((b) => b.type === 'tool_use')) { goalIdle = 0; goalMsg = null; }
@@ -607,8 +672,21 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         } else if (m.type === 'result') {
           // a reply ended (the process may stay open for helpers).
           // If a message didn't make it into the reply (Claude finished without calling a tool), Claude reads it right away in a new reply.
-          const more = m.queued_turn_count > 0 && !c.stopping;
+          if (m.limit) limited = { text: m.limit.text, hint: toMs(m.limit.resetsAt) };
           goalIdle = 0; goalMsg = null; // the reply ended: the goal loop counter starts from zero in the new reply
+          // the plan limit: the reply is not an answer — a teammate's request keeps waiting for the real answer (replyTo stays),
+          // and the process closes; the wait (or the move to another AI) starts when it has closed (finally)
+          if (limited && !c.stopping) {
+            showChanges();
+            signal('Stop', { stopped: true, ...busy() });
+            for (const [id, p] of pending) if (p.conv === c) answer(id, { allow: false, message: 'The AI plan limit was reached' });
+            c.turn = false;
+            publishState(c);
+            input.close();
+            continue;
+          }
+          if (m.subtype === 'success' && c.limit?.fired) c.limit = null; // the continue after a limit worked
+          const more = m.queued_turn_count > 0 && !c.stopping;
           showChanges();
           stoppedLast = c.stopping;
           if (c.stopping) {
@@ -643,17 +721,21 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     } catch (e) {
       // on stop the SDK throws too, and Claude exits with code 1 when the stopped process closes:
       // that is your command, not an error
-      if (!c.stopping && !authFailed && !(stoppedLast && !c.turn)) say(c, 'error', e.plain ? e.message : `${provider.label} failed to start: ${e.message}`);
+      // (at the plan limit Claude also exits with code 1: the limit note says it)
+      if (!c.stopping && !authFailed && !limited && !(stoppedLast && !c.turn)) say(c, 'error', e.plain ? e.message : `${provider.label} failed to start: ${e.message}`);
       if (fresh && !started) c.sessionId = null; // if the session never started, open a new one next time
     } finally {
       clearTimeout(closeTimer);
       showChanges();
+      const hitLimit = limited && !c.stopping && !stoppedLast ? limited : null;
       if (fork && !started) c.sessionId = fork.from; // the fork failed: the rewind point stays, it is tried again next time
       // the process ended while helpers were running (error): they were left unfinished, Claude is told with the next message
       if (c.helpers.length && !c.stopping) {
         c.interrupted = mergeHelpers(c.interrupted, c.helpers);
-        say(c, 'note', `⚠ ${c.helpers.map((h) => h.description || h.agent || 'helper').join(', ')} did not finish. Write “continue” and it will pick up where it left off.`);
+        say(c, 'note', `⚠ ${c.helpers.map((h) => h.description || h.agent || 'helper').join(', ')} did not finish.${hitLimit ? ' They continue with the chat after the limit.' : ' Write “continue” and it will pick up where it left off.'}`);
       }
+      // a continue after a limit ended some other way (error, stopped): the chat is no longer waiting
+      if (!hitLimit && c.limit?.fired) c.limit = null;
       // the process ended mid-reply (error, closed): so the worker doesn't get stuck in "Working"
       if (c.turn || c.helpers.length) {
         if (c.stopping) say(c, 'note', 'Task stopped');
@@ -672,8 +754,60 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       // a message left in the queue when the process closed: a new process in the same chat
       const next = c.queue.shift();
       if (next) run(c, next.prompt, true, next.images, next.uuid);
+      else if (hitLimit) onLimit(c, provider, runModel, hitLimit).catch((e) => console.error(`✖ Limit wait: ${e.message}`));
     }
   }
+
+  // ---------- AI plan limits (see LIMIT_PROMPT) ----------
+  async function onLimit(c, provider, model, { text, hint, busy }) {
+    const d = defaults();
+    const label = provider.label;
+    const prev = c.limit?.provider === provider.id ? c.limit.tries : 0;
+    const reset = busy ? null : await limitReset(model, hint ?? resetFromText(text));
+    if (c.running || !convs.has(convKey(c.project, c.agent, c.id))) return; // a new message came meanwhile, or the chat was deleted
+    const what = busy ? `${label} is overloaded right now` : `${label} plan limit reached${reset ? ` · resets ${clock(reset)}` : ''}`;
+    // the worker's backup AI (off unless set for that worker): the chat moves there at once and comes back after the reset
+    const fb = busy ? null : limitFallbackFor(c);
+    if (fb && providerOf(fb).id !== provider.id && (!c.limitBack || c.limitBack.provider === provider.id)) {
+      c.limitBack = c.limitBack ?? { pick: c.pick ?? null, to: fb, provider: provider.id, at: reset ?? Date.now() + LIMIT_RETRY[0] };
+      c.pick = fb;
+      c.limit = { provider: provider.id, at: Date.now(), tries: prev + 1 };
+      say(c, 'note', `⏸ ${what}. Continuing on ${fb} meanwhile${reset ? `; back to ${label} after ${clock(reset)}` : ''}.`);
+      tellAsker(c, `${label} hit its plan limit: the work moved to ${fb} and goes on.`);
+      publishState(c);
+      return checkLimits();
+    }
+    if (d.limitResume === false) {
+      say(c, 'error', `${what}. Write again${reset ? ` after ${clock(reset)}` : ' later'} or pick another AI (automatic continue is off in the office settings).`);
+      tellAsker(c, `${label} hit its plan limit and the work stopped: the answer comes here once the user continues it.`);
+      return;
+    }
+    let at = reset ? reset + LIMIT_MARGIN : Date.now() + (busy ? BUSY_RETRY : LIMIT_RETRY[Math.min(prev, LIMIT_RETRY.length - 1)]);
+    // on the other AI now and the first AI resets sooner: continue then (run() moves the chat back)
+    if (c.limitBack && c.limitBack.provider !== provider.id) at = Math.min(at, c.limitBack.at + LIMIT_MARGIN);
+    at = Math.max(at, Date.now() + 60_000);
+    c.limit = { provider: provider.id, at, tries: prev + 1 };
+    say(c, 'note', `⏸ ${what}. The office will continue this chat by itself at ${clock(at)}${reset || busy ? '' : ' (the reset time is unknown, it checks again then)'} — writing a message continues it sooner.`);
+    tellAsker(c, `${label} hit its plan limit: the office continues it by itself at ${clock(at)} and the answer comes here then. Do not send the request again.`);
+    publishState(c);
+  }
+  // a teammate's request (ask_teammate) waits: the asker's chat shows why (a note only, the asker's AI is not woken up)
+  function tellAsker(c, why) {
+    const r = c.replyTo;
+    const a = r && convs.get(convKey(r.project, r.agent, r.conv));
+    if (a) say(a, 'note', `⏸ ${r.toName ?? c.agent}: ${why}`);
+  }
+  // waiting chats whose time has come continue (a short interval instead of one long timer: it survives the Mac's sleep and restarts)
+  function checkLimits() {
+    for (const c of convs.values()) {
+      if (!c.limit || c.limit.fired || c.running || Date.now() < c.limit.at) continue;
+      c.limit.fired = true;
+      say(c, 'note', `▶ Continuing after the ${PROVIDERS[c.limit.provider]?.label ?? c.limit.provider} limit (automatic)`);
+      run(c, LIMIT_PROMPT, true);
+    }
+  }
+  setInterval(checkLimits, LIMIT_CHECK).unref();
+  setTimeout(checkLimits, 10_000).unref(); // after a restart: a wait whose time passed while the office was closed
 
   // Messages sent before this feature was added have no uuid: we find them in the Claude session history
   // by text (in order) and restore the uuid, so old messages can be rewound to as well.
@@ -836,6 +970,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       if (!getProject(projectId)) throw new Error('Project not found');
       const c = conv(projectId, agent, convId);
       if (MODES.has(mode)) c.mode = mode;
+      // the chat was waiting for an AI plan limit: this message continues it now (no automatic continue later)
+      if (c.limit && !c.running) c.limit = null;
       const uuid = crypto.randomUUID();
       if (c.running && c.send) {
         // The process is running: the message goes to the same process at once. If a reply is being written, Claude reads it on the next step
@@ -867,6 +1003,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const c = convId ? convs.get(convKey(projectId, agent, convId)) : null;
       if (!c) return;
       c.queue = []; // stopping also cancels queued messages
+      // ■ while the chat waits for an AI plan limit: the automatic continue is cancelled
+      if (c.limit && !c.limit.fired) {
+        c.limit = null;
+        say(c, 'note', 'Automatic continue after the limit cancelled');
+        publishState(c);
+      }
       if (!c.running) return;
       if (c.turn) {
         c.stopping = true;
@@ -961,6 +1103,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const c = conv(projectId, agent, convId);
       if ((c.pick ?? null) === (model ?? null)) return { conv: c.id };
       c.pick = model ?? null;
+      c.limitBack = null; // picked by hand: the office no longer moves it back after a limit
       const name = modelOf(c) ?? 'default model';
       say(c, 'note', `🧠 Model: ${name}${model ? '' : ' (the worker\'s own model)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
       publishState(c);

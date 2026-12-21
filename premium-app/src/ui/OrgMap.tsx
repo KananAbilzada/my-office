@@ -15,11 +15,11 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; model?: string; effort?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string };
+  edit?: { description?: string; model?: string; effort?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string; limitFallback?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
-type OfficeSettings = { name: string; ownerName: string; bossName: string; design: string; model: string };
+type OfficeSettings = { name: string; ownerName: string; bossName: string; design: string; model: string; limitResume: boolean };
 type Org = { office: string; generated: number; defaults: { model: string; effort: string | null; chrome: boolean }; nodes: OrgNode[]; edges: OrgEdge[]; settings: OfficeSettings; templates: string[]; designs: string[] };
 
 export const useOrgMap = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({
@@ -490,16 +490,34 @@ function Sections({ value, onChange }: { value: SectionText[]; onChange: (v: Sec
   );
 }
 
+// The AI a worker moves to when its own AI hits the plan limit (server/tasks.mjs → onLimit). Off by default, per worker.
+function LimitFallback({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <>
+      <span className={label}>When its AI hits the plan limit — move to</span>
+      <AiSelect value={value} onChange={onChange} inherit="Off — wait for the reset" />
+      <p className="mt-1 text-[11.5px] text-muted">If an AI is picked, the chat moves there at once with the chat so far, and back after the first AI's limit resets. Off: the chat waits and continues by itself after the reset (or stops, if that is turned off in the office settings).</p>
+    </>
+  );
+}
+
 /** The office's own rules: the Boss's (office/rehber.md), etc. */
 function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
   const [sections, setSections] = useState<SectionText[]>(node.edit?.sections ?? []);
+  const [fallback, setFallback] = useState(node.edit?.limitFallback ?? 'inherit');
   const { busy, err, run } = useSave(onDone);
+  const who = node.edit?.modelAgent;
+  const save = () => run(async () => {
+    await post('/api/org/rules', { which: node.edit!.rulesOf, sections });
+    if (who && fallback !== (node.edit?.limitFallback ?? 'inherit')) await post('/api/org/office', { patch: { agentLimitFallbacks: { [who]: fallback } } });
+  });
   return (
     <div>
+      {who && <LimitFallback value={fallback} onChange={setFallback} />}
       <span className={label}>Rules</span>
       <Sections value={sections} onChange={setSections} />
       <p className="mt-3 text-[11.5px] text-muted">Changes are written to {node.rulesFile} and apply from the next message.</p>
-      <Buttons busy={busy} err={err} onSave={() => run(() => post('/api/org/rules', { which: node.edit!.rulesOf, sections }))} onCancel={() => onDone()} />
+      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} />
     </div>
   );
 }
@@ -565,11 +583,12 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   const [role, setRole] = useState(node.role);
   const [description, setDescription] = useState(node.edit?.description ?? '');
   const [model, setModel] = useState(node.edit?.model ?? 'inherit');
+  const [fallback, setFallback] = useState(node.edit?.limitFallback ?? 'inherit');
   const [limits, setLimits] = useState<string[]>(node.edit?.limits ?? []);
   const [sections, setSections] = useState(node.edit?.sections ?? []);
   const { busy, err, run } = useSave(onDone);
   const project = node.project!.slice(2);
-  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, limits: limits.filter((l) => l.trim()), sections } }));
+  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, limitFallback: fallback, limits: limits.filter((l) => l.trim()), sections } }));
   const remove = () => { if (confirm(`Remove ${node.name} from the office? The rules file is kept in agents/.removed.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
   return (
     <div>
@@ -579,6 +598,7 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
       </div>
       <span className={label}>AI — the model this worker uses</span>
       <AiSelect value={model} onChange={setModel} inherit="Office default" />
+      <LimitFallback value={fallback} onChange={setFallback} />
       <span className={label}>Description — when the Boss gives this agent work</span>
       <textarea className={`${field} h-20`} value={description} onChange={(e) => setDescription(e.target.value)} />
       <span className={`${label} !text-rose-300`}>Limits — things it must never do</span>
@@ -698,6 +718,12 @@ function OfficeEditor({ org, onDone }: { org: Org; onDone: (removed?: boolean) =
       <AiSelect value={s.model} onChange={(model) => setS({ ...s, model })} />
       <span className={label}>AI accounts — which account the office uses</span>
       <AiAccounts />
+      {/* an AI's plan limit (server/tasks.mjs → onLimit): the work used to stop until someone wrote again, e.g. at night */}
+      <span className={label}>When an AI hits its plan limit</span>
+      <label className="mt-1 flex cursor-pointer items-start gap-2">
+        <input type="checkbox" className="mt-0.5" checked={s.limitResume} onChange={(e) => setS({ ...s, limitResume: e.target.checked })} />
+        <span>Wait for the reset and continue the chat by itself<span className="block text-[11.5px] text-muted">The reset time is read from the AI account. A teammate's request keeps waiting and its answer still comes back. A worker with a backup AI (Map → the worker → Edit) moves to it instead. Off: the work stops until you write again.</span></span>
+      </label>
       {org.designs.length > 0 && <>
         <span className={label}>Design</span>
         <select className={field} value={s.design} onChange={set('design')}>{org.designs.map((d) => <option key={d}>{d}</option>)}</select>

@@ -151,6 +151,11 @@ const sandboxPolicy = (sandbox, cwd) => (sandbox === 'workspace-write' ? { type:
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const modelId = (m) => (String(m ?? '').startsWith(PREFIX) ? m.slice(PREFIX.length) : null);
 
+const isLimit = (e) => {
+  const info = e?.codexErrorInfo;
+  return (typeof info === 'string' ? info : info && Object.keys(info)[0]) === 'usageLimitExceeded';
+};
+
 function reason(e) {
   const info = e?.codexErrorInfo;
   const kind = typeof info === 'string' ? info : info && Object.keys(info)[0];
@@ -296,9 +301,12 @@ class Query {
         const t = p.turn ?? {};
         this.turnId = null;
         this.closeAsks();
-        const subtype = t.status === 'completed' ? 'success' : t.status === 'interrupted' ? 'interrupted' : reason(t.error ?? this.failure);
+        const err = t.error ?? this.failure;
+        const subtype = t.status === 'completed' ? 'success' : t.status === 'interrupted' ? 'interrupted' : reason(err);
         if (subtype === 'success') this.hook('Stop', { result: this.last.slice(0, 800) });
-        this.emit({ type: 'result', subtype, queued_turn_count: 0 });
+        // the plan's limit: the office waits for the reset (or another AI) and continues by itself (tasks.mjs → limit)
+        const lim = subtype !== 'success' && subtype !== 'interrupted' && isLimit(err);
+        this.emit({ type: 'result', subtype, queued_turn_count: 0, ...(lim ? { limit: { text: String(err?.message ?? '') } } : {}) });
         if (this.closing) this.end();
         return;
       }

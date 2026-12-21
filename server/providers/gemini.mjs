@@ -196,6 +196,7 @@ const MODES = { acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' };
 const LEVEL = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
 const modelId = (m) => (String(m ?? '').startsWith(PREFIX) ? m.slice(PREFIX.length) : null);
 
+const LIMIT_RE = /quota (reached|exceeded)|RESOURCE_EXHAUSTED|rate.?limit(ed| exceeded| reached)|usage limit|\b429\b/i;
 function reason(e) {
   const text = String(e?.message ?? e ?? 'unknown error');
   if (/quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(text)) return 'Your Google AI plan\'s Gemini limit is reached: write again a bit later or pick another AI';
@@ -338,7 +339,7 @@ class Query {
     remember(this.sid, { role: 'user', uuid: m.uuid, text });
     this.emit({ type: 'command_lifecycle', state: 'started', command_uuid: m.uuid });
     this.emit({ type: 'system', subtype: 'init', model: this.o.model });
-    let subtype;
+    let subtype, limit = null;
     try {
       const r = await s.call('session/prompt', { sessionId: this.sid, prompt });
       subtype = r?.stopReason === 'cancelled' ? 'interrupted'
@@ -347,12 +348,20 @@ class Query {
     } catch (e) {
       if (this.done) return;
       subtype = reason(e);
+      if (subtype.startsWith('Your Google AI plan')) limit = { text: String(e?.message ?? e) };
     }
     this.flush();
     this.busy = false;
     this.closeAsks();
+    // agy may also write the quota error as an ordinary reply ("⚠ Individual quota reached… Resets in 4h24m"):
+    // a short reply that is only that message is a limit, not an answer
+    if (subtype === 'success' && this.last.length < 600 && LIMIT_RE.test(this.last)) {
+      limit = { text: this.last };
+      subtype = 'Your Google AI plan\'s Gemini limit is reached';
+    }
     if (subtype === 'success') this.hook('Stop', { result: this.last.slice(0, 800) });
-    this.emit({ type: 'result', subtype, queued_turn_count: this.queue.length });
+    // the plan's limit: the office waits for the reset (or another AI) and continues by itself (tasks.mjs → limit)
+    this.emit({ type: 'result', subtype, queued_turn_count: this.queue.length, ...(limit ? { limit } : {}) });
     if (this.queue.length) return this.send(this.queue.shift());
     if (this.closing) this.end();
   }

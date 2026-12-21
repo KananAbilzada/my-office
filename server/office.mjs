@@ -62,6 +62,23 @@ export function agentModel(projectId, agent, officeModel) {
   } catch { return null; }
 }
 
+// The AI a worker moves to when its own AI hits the plan limit (tasks.mjs → onLimit). Off unless set for that worker:
+// workers — agents/<agent>.md → "limitFallback:"; the office's own agents (Boss, Hannah) — office.json → "agentLimitFallbacks".
+// null: no move, the chat waits for the reset (office.json → "limitResume": false — it just stops).
+export function agentLimitFallback(projectId, agent) {
+  if (!agent || agent === 'main') return null;
+  try {
+    const text = fs.readFileSync(path.join(agentsDir(projectId), `${agent}.md`), 'utf8');
+    const fm = text.match(/^---\s*\n([\s\S]*?)\n---/)?.[1] ?? '';
+    const m = fm.match(/^limitFallback:\s*["']?([\w.\-[\]/:@]+)["']?\s*$/m)?.[1]?.trim();
+    return m && m !== 'inherit' && m !== 'off' ? m : null;
+  } catch { return null; }
+}
+export function officeAgentLimitFallback(settings, agent) {
+  const m = settings?.agentLimitFallbacks?.[agent];
+  return typeof m === 'string' && m && m !== 'inherit' ? m : null;
+}
+
 function roster(projects) {
   const lines = ['## Projects and workers'];
   for (const p of projects) {
