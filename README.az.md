@@ -104,14 +104,7 @@ git pull
 
 Bu qədər. Ofis yeni versiyanı özü görür, işləyən söhbətlərin bitməsini gözləyir, yalnız dəyişən hissəni quraşdırıb qurur və özü yenidən başlayır; açıq səhifələr də yenilənir. Ofis bağlı idisə, eyni iş növbəti `npm start`-da olur. `npm run update` həmin pull-dur, sadəcə əvvəlcə yoxlama edir.
 
-> **23 dekabr 2026-dan əvvəl quraşdırmısınız?** Bunu bir dəfə edin, sonra `git pull` kifayətdir:
->
-> ```bash
-> git checkout -- package-lock.json premium-app/package-lock.json
-> git pull
-> ```
->
-> Sonra ofisi yenidən başladın: `npm run service:restart`, və ya dayandırıb `npm start`. (Birinci sətir `npm install`-ın bu iki faylda etdiyi dəyişikliyi atır, yoxsa pull dayanır.)
+> 23 dekabr 2026-dan əvvəl quraşdırmısınız? Bu pull-dan sonra ofisi bir dəfə yenidən başladın. Bundan sonra hər şeyi özü edir.
 
 Sizin ofisiniz (`office.json`, `office/`, `projects/`, `workspace/`, öz dizaynlarınız, `.runtime/`) git-də **yoxdur**: update onu heç vaxt üzərinə yazmır və toqquşma (conflict) olmur. Hər kəsin ofisi tam fərqli ola bilər: başqa otaqlar, agentlər, qaydalar. İlk açılışda bu fayllar `defaults/`-dan köçürülür, sonra sizindir.
 

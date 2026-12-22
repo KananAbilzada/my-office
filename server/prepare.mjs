@@ -39,7 +39,7 @@ export function prepare() {
   let ok = true;
   for (const [dir, name] of [[ROOT, 'server'], [APP, 'office page']]) {
     const done = path.join(dir, 'node_modules', '.package-lock.json'); // npm writes it at the end of an install
-    if (time(done) >= time(path.join(dir, 'package-lock.json'))) continue;
+    if (time(done) >= Math.max(time(path.join(dir, 'package-lock.json')), time(path.join(dir, 'package.json')))) continue;
     console.log(`▸ Installing packages (${name})…`);
     // --no-save: package-lock.json stays as it is in git, so the next `git pull` is not blocked
     if (npm(['install', '--no-save', '--include=dev', '--no-fund', '--no-audit'], dir)) try { fs.utimesSync(done, new Date(), new Date()); } catch {}

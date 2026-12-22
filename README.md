@@ -149,14 +149,7 @@ git pull
 
 That is all. The office notices the new version, waits until no chat is working, installs and builds only what changed, and restarts by itself; open pages reload. If the office was closed, the same happens at the next `npm start`. `npm run update` is the same pull with a few checks first.
 
-> **Installed before 23 December 2026?** Do this once; from then on `git pull` is enough:
->
-> ```bash
-> git checkout -- package-lock.json premium-app/package-lock.json
-> git pull
-> ```
->
-> Then restart the office: `npm run service:restart`, or stop it and `npm start`. (The first line drops changes `npm install` made to these two files; they would stop the pull.)
+> Installed before 23 December 2026? Restart the office once after this pull. From then on it does this by itself.
 
 Your office (agents, rooms, rules, limits, names, design) is not in git, so it is never overwritten and never conflicts. If an update improves the default rules in `defaults/`, your own copy stays as it is; the update tells you, and `diff defaults/office/rehber.md office/rehber.md` shows the difference.
 
