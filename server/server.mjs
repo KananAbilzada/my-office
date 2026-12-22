@@ -18,7 +18,7 @@ import { execFile } from 'node:child_process';
 import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles, readLinks } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
-import { providerOf, OTHER_AIS, otherAi, usageOf } from './providers/index.mjs';
+import { PROVIDERS, providerOf, OTHER_AIS, otherAi, usageOf } from './providers/index.mjs';
 import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
@@ -419,15 +419,16 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
         return json(res, 200, { ok: true, ...(await tasks.setFast(b.project, checkAgent(b.project, b.agent), convId(b.conv), !!b.on)) });
-      // AI list: Claude models are in the panel, ChatGPT and Gemini models come from their own engines (if installed and signed in)
+      // AI list: every model list comes from its own engine — Claude Code, ChatGPT and Gemini (the last two if installed and signed in)
       case '/api/ai': {
+        const claudeModels = PROVIDERS.claude.models();
         const ais = await Promise.all(OTHER_AIS.map(async (a) => {
           const installed = a.provider.installed();
           const signedIn = installed ? !!(await a.provider.account().catch(() => null)) : false;
           const models = signedIn ? await a.provider.models().catch(() => []) : [];
           return { id: a.id, name: a.name, engine: a.engine, size: a.size, connect: a.connect, installed, signedIn, models: models.map((m) => ({ ...m, group: a.name })) };
         }));
-        return json(res, 200, { ais: ais.map(({ models, ...a }) => a), models: ais.flatMap((a) => a.models) });
+        return json(res, 200, { ais: ais.map(({ models, ...a }) => a), models: ais.flatMap((a) => a.models), claude: await claudeModels });
       }
       // which AI a worker with no chat yet will start with
       case '/api/ai/own': {

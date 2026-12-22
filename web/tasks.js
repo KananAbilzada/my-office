@@ -138,11 +138,20 @@ export function createTaskUI({ findPerson }) {
   window.addEventListener('resize', () => { if (width() > maxWidth()) setWidth(maxWidth(), false); });
 
   // ChatGPT (server/providers/codex.mjs, "chatgpt/<model>") and Gemini (gemini.mjs, "gemini/<model>"): the list fills only after sign-in
-  let aiModels = [], ais = [], modelOpts = '';
-  const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; modelOpts = ''; if (open) renderPanel(); };
+  // Claude: the list Claude Code itself offers (server/providers/claude.mjs → models), so new models appear by themselves
+  let aiModels = [], ais = [], claudeModels = [], modelOpts = '', aiAt = 0;
+  const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; claudeModels = r.claude ?? []; aiAt = Date.now(); modelOpts = ''; if (open) renderPanel(); };
   api('/api/ai', {}).then(setAi).catch(() => {});
   // when the “＋ Add AI…” window closes (premium-app/src/ui/OrgMap.tsx → AccountsPanel), new models appear in the list
   addEventListener('office:ai-changed', () => api('/api/ai', {}).then(setAi).catch(() => {}));
+  // a page left open: the lists are read again when you come back to it and every 10 minutes (not while the list is open)
+  const refreshAi = () => {
+    if (document.hidden || Date.now() - aiAt < 60_000) return;
+    aiAt = Date.now();
+    api('/api/ai', {}).then((r) => { if (document.activeElement !== modelSel) setAi(r); else aiAt = 0; }).catch(() => {});
+  };
+  addEventListener('focus', refreshAi);
+  setInterval(refreshAi, 10 * 60_000);
   const ADD_AI = '+ai';
   // AI of a worker with no chat yet: asked for when the panel opens
   const fresh = {};
@@ -483,7 +492,6 @@ export function createTaskUI({ findPerson }) {
   ui.mode.value = localStorage.getItem('office-mode') || 'default';
 
   // chat model: the worker's own model (agent file) or one picked for this chat (Fable, Opus...) — applies from the next message
-  const MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
   const modelSel = el('select', 'tp-model');
   modelSel.title = 'Model for this chat (the first one is the worker\'s own model) — applies from the next message';
   modelSel.style.flex = '0 1 auto';
@@ -491,7 +499,9 @@ export function createTaskUI({ findPerson }) {
   function renderModelSel(st, locked) {
     // model name only ("Opus 5.5"): the first option is the worker's own model, that name is not repeated in the list
     const own = st.ownModel ? modelName(st.ownModel) : 'Default';
-    const list = MODELS.filter(([id, name]) => name !== own || id === st.pick);
+    const list = claudeModels.map((m) => [m.id, m.name]).filter(([id, name]) => name !== own || id === st.pick);
+    // a picked model that Claude Code no longer lists stays visible
+    if (st.pick?.startsWith('claude-') && !list.some(([id]) => id === st.pick)) list.unshift([st.pick, modelName(st.pick)]);
     const boss = open?.project === OFFICE;
     const sig = `${own}|${list.map(([id]) => id).join()}|${ais.map((a) => a.signedIn).join()}|${aiModels.length}|${boss}|${st.pick ?? ''}`;
     if (sig !== modelOpts) {

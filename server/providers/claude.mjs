@@ -1,5 +1,6 @@
 // Claude (Claude Agent SDK): the office's default engine. Moved here from tasks.mjs without changing behavior.
 import { query, getSessionMessages, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { claudeEngine, engineOptions, rejectEngine } from './claude-engine.mjs';
 
 // the office's own tools (assign_task, ask_teammate) don't depend on the provider: here they become the SDK's built-in MCP server
 function withOfficeTools({ officeTools, instructions, onHook, ...options }) {
@@ -15,18 +16,62 @@ function withOfficeTools({ officeTools, instructions, onHook, ...options }) {
   return { ...options, mcpServers: { office: server }, allowedTools: officeTools.map((t) => `mcp__office__${t.name}`) };
 }
 
+// Models Claude Code itself offers for this account (its /model list): no message is sent, no tokens spent
+async function readModels() {
+  let release, timer;
+  const idle = (async function* () { await new Promise((r) => { release = r; }); })();
+  const q = query({ prompt: idle, options: { ...engineOptions(), settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, settings: { disableClaudeAiConnectors: true } } });
+  try {
+    const list = await Promise.race([
+      q.supportedModels(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Claude did not respond')), 15_000); }),
+    ]);
+    const models = new Map(); // full model id → name; "default" only repeats one of the others
+    for (const m of list) {
+      const id = m.resolvedModel ?? m.value;
+      if (m.value !== 'default' && id.startsWith('claude-') && !models.has(id)) models.set(id, { id, name: m.displayName });
+    }
+    if (!models.size) throw new Error('Claude returned no models');
+    return [...models.values()];
+  } finally {
+    clearTimeout(timer);
+    q.close();
+    release?.();
+  }
+}
+let modelCache = { list: [], engine: null, t: 0 }, modelsPending = null;
+
 export const claude = {
   id: 'claude',
   label: 'Claude',
   // hooks: Claude sends its events itself through the project's hooks (scripts/connect.mjs)
   caps: { fast: true, rewindFiles: true, suggestions: true },
-  query: ({ prompt, options }) => query({ prompt, options: withOfficeTools(options) }),
+  query: ({ prompt, options }) => query({ prompt, options: { ...engineOptions(), ...withOfficeTools(options) } }),
+  // kept for 10 minutes; read again at once when Claude Code was updated
+  models() {
+    const engine = claudeEngine();
+    const key = `${engine.path}:${engine.version}`;
+    if (modelCache.engine === key && Date.now() - modelCache.t < 10 * 60_000) return Promise.resolve(modelCache.list);
+    modelsPending ??= (async () => {
+      try {
+        const list = await readModels().catch((e) => {
+          if (!engine.path) throw e;
+          rejectEngine(engine.path); // the newer copy does not work with this SDK: back to the SDK's own
+          return readModels();
+        });
+        const now = claudeEngine();
+        modelCache = { list, engine: `${now.path}:${now.version}`, t: Date.now() };
+      } finally { modelsPending = null; }
+      return modelCache.list;
+    })();
+    return modelsPending.catch(() => modelCache.list);
+  },
   sessionMessages: (sessionId, opts) => getSessionMessages(sessionId, opts),
   async rewindFiles({ sessionId, cwd, uuid, dryRun }) {
     let release, timer;
     const idle = (async function* () { await new Promise((r) => { release = r; }); })();
     // file checkpoints live in the Claude session: to reach them we open the session briefly without giving it a task
-    const q = query({ prompt: idle, options: { cwd, resume: sessionId, enableFileCheckpointing: true, settingSources: [] } });
+    const q = query({ prompt: idle, options: { ...engineOptions(), cwd, resume: sessionId, enableFileCheckpointing: true, settingSources: [] } });
     try {
       return await Promise.race([
         q.rewindFiles(uuid, { dryRun }),
@@ -44,7 +89,7 @@ export const claude = {
   async usage() {
     let release, timer;
     const idle = (async function* () { await new Promise((r) => { release = r; }); })();
-    const q = query({ prompt: idle, options: { settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, settings: { disableClaudeAiConnectors: true } } });
+    const q = query({ prompt: idle, options: { ...engineOptions(), settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, settings: { disableClaudeAiConnectors: true } } });
     try {
       const read = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
       if (typeof read !== 'function') return { windows: [], note: 'This Claude version can\'t report usage' };

@@ -1099,7 +1099,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     },
     // change the chat's model (e.g. Fable): used from the next message; null — back to the agent's own model
     setModel(projectId, agent, convId, model) {
-      if (model != null && !(/^claude-(fable|opus|sonnet|haiku)-[\w.-]{1,30}$/.test(model) || (model.includes('/') && MODEL_RE.test(model)))) throw new Error('No such model');
+      if (model != null && !(/^claude-[\w.\-[\]]{1,50}$/.test(model) || (model.includes('/') && MODEL_RE.test(model)))) throw new Error('No such model');
       const c = conv(projectId, agent, convId);
       if ((c.pick ?? null) === (model ?? null)) return { conv: c.id };
       c.pick = model ?? null;

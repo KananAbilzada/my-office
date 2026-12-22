@@ -523,22 +523,22 @@ function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
 }
 
 // AI choice: Claude, ChatGPT (via OpenAI Codex) and Gemini (via Google Antigravity CLI) models, once signed in (server/providers)
-const CLAUDE_MODELS = [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
 type AiModel = { id: string; name: string; group?: string };
 const ADD_AI = '+ai';
 function AiSelect({ value, onChange, inherit }: { value: string; onChange: (v: string) => void; inherit?: string }) {
   const [models, setModels] = useState<AiModel[]>([]);
+  const [claude, setClaude] = useState<AiModel[]>([]); // the list Claude Code itself offers
   const [accounts, setAccounts] = useState(false); // the AI accounts panel, when “＋ Add AI…” is picked
-  const loadModels = () => post<{ models: AiModel[] }>('/api/ai', {}).then((r) => setModels(r.models)).catch(() => {});
+  const loadModels = () => post<{ models: AiModel[]; claude: AiModel[] }>('/api/ai', {}).then((r) => { setModels(r.models); setClaude(r.claude); }).catch(() => {});
   useEffect(() => { loadModels(); }, []);
-  const known = value === 'inherit' || CLAUDE_MODELS.some(([id]) => id === value) || models.some((m) => m.id === value);
+  const known = value === 'inherit' || claude.some((m) => m.id === value) || models.some((m) => m.id === value);
   const group = (title: string, list: AiModel[]) => list.length > 0 && <optgroup label={title}>{list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>;
   return (
     <>
     <select className={field} value={value} onChange={(e) => (e.target.value === ADD_AI ? setAccounts(true) : onChange(e.target.value))}>
       {inherit && <option value="inherit">{inherit}</option>}
       {!known && <option value={value}>{value}</option>}
-      <optgroup label="Claude">{CLAUDE_MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
+      {group('Claude', claude)}
       {[...new Set(models.map((m) => m.group ?? ''))].map((g) => <Fragment key={g}>{group(g, models.filter((m) => (m.group ?? '') === g))}</Fragment>)}
       <option value={ADD_AI}>＋ Add AI…</option>
     </select>
