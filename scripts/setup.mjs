@@ -47,21 +47,9 @@ ok(`Node ${process.versions.node}`);
 
 // 2. packages and the office page
 step('Installing packages (first time takes a few minutes)');
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-if (!fs.existsSync(path.join(ROOT, 'node_modules'))) run(npm, ['install', '--no-fund', '--no-audit']);
-ok('Server packages');
-const APP = path.join(ROOT, 'premium-app');
-if (!fs.existsSync(path.join(APP, 'node_modules'))) run(npm, ['install', '--no-fund', '--no-audit'], APP);
-ok('Office page packages');
-const built = path.join(ROOT, 'web-premium', 'index.html');
-const newest = (dir) => fs.readdirSync(dir, { withFileTypes: true }).reduce((t, e) => {
-  const p = path.join(dir, e.name);
-  return Math.max(t, e.isDirectory() ? newest(p) : fs.statSync(p).mtimeMs);
-}, 0);
-if (!fs.existsSync(built) || newest(path.join(APP, 'src')) > fs.statSync(built).mtimeMs) {
-  step('Building the office page');
-  run(npm, ['run', 'build'], APP);
-}
+const { prepare } = await import('../server/prepare.mjs');
+if (!prepare()) die('Installing or building failed. Scroll up for the reason.');
+ok('Packages');
 ok('Office page ready');
 
 // 3. office.json

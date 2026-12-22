@@ -84,7 +84,7 @@ Model lists are not written in the office's code: each AI's own engine reports t
 
 | AI | At every start |
 |---|---|
-| Claude | uses the newest Claude Code on this computer: the office's own copy (updated by `npm run update`), `claude` in your terminal, or the Claude desktop app's copy (macOS). It does not download one |
+| Claude | uses the newest Claude Code on this computer: the office's own copy (updated by `git pull`), `claude` in your terminal, or the Claude desktop app's copy (macOS). It does not download one |
 | ChatGPT | if you are signed in and OpenAI has released a newer Codex, downloads it in the background (about 370 MB) |
 | Gemini | if you are signed in and Google has released a newer `agy`, downloads it in the background (about 110 MB) |
 
@@ -112,7 +112,7 @@ workspace/demo-app/        the sample project the Demo Studio works on
 designs/<name>/            your own 3D design packs (see docs/DESIGN.md)
 .runtime/                  chats, history, tokens, links to your project folders
 
-THE ENGINE (in git; updated by npm run update)
+THE ENGINE (in git; updated by git pull)
 server/ web/ premium-app/ scripts/   the office itself
 templates/agents/          starting points for new agents
 designs/demo/              the free built-in design
@@ -135,7 +135,7 @@ Only two things are created in your project: a `.claude/agents` shortcut to this
 ```bash
 npm run service:install     # starts with your Mac, restarts if it crashes; adds an app to ~/Applications
 npm run service:status
-npm run service:restart     # after updating
+npm run service:restart
 npm run service:uninstall
 ```
 
@@ -144,12 +144,23 @@ Several offices on one computer are fine: each folder gets its own service name,
 ## Updating
 
 ```bash
-npm run update
+git pull
 ```
 
-It pulls the new version, installs and builds only what changed, and tells you to restart. Your office (agents, rooms, rules, limits, names, design) is not in git, so it is never overwritten and never conflicts. If an update improves the default rules in `defaults/`, your own copy stays as it is; the update tells you, and `diff defaults/office/rehber.md office/rehber.md` shows the difference.
+That is all. The office notices the new version, waits until no chat is working, installs and builds only what changed, and restarts by itself; open pages reload. If the office was closed, the same happens at the next `npm start`. `npm run update` is the same pull with a few checks first.
 
-Only if you edited **engine** files by hand does the update stop and list them (nothing is changed). Send those edits as a pull request, or `git stash` them.
+> **Installed before 23 December 2026?** Do this once; from then on `git pull` is enough:
+>
+> ```bash
+> git checkout -- package-lock.json premium-app/package-lock.json
+> git pull
+> ```
+>
+> Then restart the office: `npm run service:restart`, or stop it and `npm start`. (The first line drops changes `npm install` made to these two files; they would stop the pull.)
+
+Your office (agents, rooms, rules, limits, names, design) is not in git, so it is never overwritten and never conflicts. If an update improves the default rules in `defaults/`, your own copy stays as it is; the update tells you, and `diff defaults/office/rehber.md office/rehber.md` shows the difference.
+
+Only if you edited **engine** files by hand can the pull stop (`npm run update` lists them; nothing is changed). Send those edits as a pull request, or `git stash` them.
 
 ## Security
 

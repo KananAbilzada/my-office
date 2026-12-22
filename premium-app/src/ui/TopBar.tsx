@@ -25,7 +25,7 @@ const RestartIcon = ({ spin }: { spin?: boolean }) => (
   </svg>
 );
 
-/** Settings → ↻ icon: restarts the office server (the launchd service), e.g. after the server code changes.
+/** Settings → ↻ icon: restarts the office server, e.g. after the server code changes.
  *  Hover shows what it does; if chats are working it asks first. The page reloads by itself. */
 function RestartServer() {
   const [state, setState] = useState<'idle' | 'confirm' | 'restarting' | 'error'>('idle');
@@ -36,13 +36,13 @@ function RestartServer() {
     setState('restarting');
     try {
       await post('/api/service/restart');
-      // the server goes down and comes back (~2-10 s): reload the page once it answers again
+      // the server goes down and comes back (~2 s; longer if it installs or builds something new): reload the page once it answers again
       const t0 = Date.now();
       await new Promise((r) => setTimeout(r, 1500));
       for (;;) {
         const up = await fetch('/config', { cache: 'no-store' }).then((r) => r.ok, () => false);
         if (up) return void location.reload();
-        if (Date.now() - t0 > 60_000) throw new Error('The server did not come back within a minute');
+        if (Date.now() - t0 > 300_000) throw new Error('The server did not come back within 5 minutes');
         await new Promise((r) => setTimeout(r, 1000));
       }
     } catch (e) { setError((e as Error).message); setState('error'); }
@@ -53,7 +53,7 @@ function RestartServer() {
     if (state !== 'idle') return setState('idle');
     try {
       const s = await post('/api/service');
-      if (!s.service) throw new Error('Started by hand (npm start), not as the service: restart it there.');
+      if (!s.service) throw new Error('This server cannot restart itself: restart it where it was started.');
       setBusy(s.busy);
       if (s.busy) setState('confirm'); else await restart();
     } catch (e) { setError((e as Error).message); setState('error'); }

@@ -84,7 +84,7 @@ Model siyahısı ofisin kodunda yazılmayıb: onu hər AI-ın öz mühərriki ve
 
 | AI | Hər işə düşəndə |
 |---|---|
-| Claude | kompüterdəki ən yeni Claude Code ilə işləyir: ofisin öz nüsxəsi (`npm run update` yeniləyir), terminaldakı `claude`, ya da Claude tətbiqinin nüsxəsi (macOS). Özü heç nə yükləmir |
+| Claude | kompüterdəki ən yeni Claude Code ilə işləyir: ofisin öz nüsxəsi (`git pull` yeniləyir), terminaldakı `claude`, ya da Claude tətbiqinin nüsxəsi (macOS). Özü heç nə yükləmir |
 | ChatGPT | daxil olmusunuzsa və OpenAI yeni Codex çıxarıbsa, arxa planda yükləyir (təxminən 370 MB) |
 | Gemini | daxil olmusunuzsa və Google yeni `agy` çıxarıbsa, arxa planda yükləyir (təxminən 110 MB) |
 
@@ -99,12 +99,23 @@ Ofisin girişi Claude app-dən və Chrome extension-dan ayrıdır. Claude in Chr
 ## Yeniləmək
 
 ```bash
-npm run update
+git pull
 ```
 
-Yeni versiyanı çəkir, yalnız dəyişən hissəni qurur və yenidən başlatmağı deyir. Sizin ofisiniz (`office.json`, `office/`, `projects/`, `workspace/`, öz dizaynlarınız, `.runtime/`) git-də **yoxdur**: update onu heç vaxt üzərinə yazmır və toqquşma (conflict) olmur. Hər kəsin ofisi tam fərqli ola bilər: başqa otaqlar, agentlər, qaydalar. İlk açılışda bu fayllar `defaults/`-dan köçürülür, sonra sizindir.
+Bu qədər. Ofis yeni versiyanı özü görür, işləyən söhbətlərin bitməsini gözləyir, yalnız dəyişən hissəni quraşdırıb qurur və özü yenidən başlayır; açıq səhifələr də yenilənir. Ofis bağlı idisə, eyni iş növbəti `npm start`-da olur. `npm run update` həmin pull-dur, sadəcə əvvəlcə yoxlama edir.
 
-Yalnız mühərrik (engine) fayllarını əl ilə dəyişmisinizsə, update dayanır və onları göstərir (heç nə dəyişmir). Onları PR kimi göndərin və ya `git stash` edin.
+> **23 dekabr 2026-dan əvvəl quraşdırmısınız?** Bunu bir dəfə edin, sonra `git pull` kifayətdir:
+>
+> ```bash
+> git checkout -- package-lock.json premium-app/package-lock.json
+> git pull
+> ```
+>
+> Sonra ofisi yenidən başladın: `npm run service:restart`, və ya dayandırıb `npm start`. (Birinci sətir `npm install`-ın bu iki faylda etdiyi dəyişikliyi atır, yoxsa pull dayanır.)
+
+Sizin ofisiniz (`office.json`, `office/`, `projects/`, `workspace/`, öz dizaynlarınız, `.runtime/`) git-də **yoxdur**: update onu heç vaxt üzərinə yazmır və toqquşma (conflict) olmur. Hər kəsin ofisi tam fərqli ola bilər: başqa otaqlar, agentlər, qaydalar. İlk açılışda bu fayllar `defaults/`-dan köçürülür, sonra sizindir.
+
+Yalnız mühərrik (engine) fayllarını əl ilə dəyişmisinizsə, pull dayana bilər (`npm run update` onları göstərir, heç nə dəyişmir). Onları PR kimi göndərin və ya `git stash` edin.
 
 ## Töhfə
 

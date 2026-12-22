@@ -1083,7 +1083,7 @@ export function createTaskUI({ findPerson }) {
   }
 
   // the Boss's tasks: not in history since it has no hook — built from its chats and
-  // the task chats it sent to workers. The first prefix must match server/server.mjs; the second is
+  // the task chats it sent to workers. The first prefix must match server/main.mjs; the second is
   // the old Azerbaijani one, still found in chats saved before the office was in English.
   const REHBER_PREFIXES = ['📄 Task from the Boss:', '📄 Rəhbərdən tapşırıq:'];
   const rehberPrefix = (text) => REHBER_PREFIXES.find((p) => text?.startsWith(p));

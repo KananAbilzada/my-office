@@ -107,6 +107,7 @@ export class PluginAdapter implements AgentDataAdapter {
   onStatus?: (s: 'connecting' | 'open' | 'error') => void;
   onTeam?: () => void;
   private seen = false;
+  private build?: number;
   /** Is this sub-agent a person in project.json (not a helper such as web-fetch or Explore)? */
   private known(ev: HookEvent, agent?: string | null) { return !!PROFILES[keyFor(ev.project ?? '', agent)]; }
   /** The person an event belongs to. A helper sub-agent that is not in project.json shows on the worker
@@ -130,7 +131,12 @@ export class PluginAdapter implements AgentDataAdapter {
         // My Office server: { type: 'event', ev } carries a Claude Code hook event; a new building config reloads the page
         if (data.type === 'event') this.handle(data.ev);
         else if (data.type === 'config' && this.seen && changedConfig(data.config)) location.reload();
-        else if (data.type === 'snapshot') this.seen = true;
+        else if (data.type === 'snapshot') {
+          // the office restarted with a newly built page (e.g. after an update)
+          if (this.build !== undefined && data.build !== this.build) return void location.reload();
+          this.build = data.build;
+          this.seen = true;
+        }
       },
     });
   }
