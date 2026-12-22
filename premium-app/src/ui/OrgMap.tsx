@@ -611,6 +611,16 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   );
 }
 
+/** What the New agent form shows for each template in templates/agents/ (scripts/office.mjs has the same labels); unknown ones show their file name. */
+const TEMPLATE_LABELS: Record<string, string> = {
+  lead: 'lead ★ — splits work between the team', generic: 'generic — any kind of work',
+  analyst: 'analyst — data, reports', copywriter: 'copywriter — texts, posts, newsletters', designer: 'designer — visuals, logos, slides',
+  marketing: 'marketing — ads, posts, videos', support: 'support — customer replies, FAQs',
+  frontend: 'frontend — web screens', backend: 'backend — API, database', ios: 'ios — iPhone app', android: 'android — Android app',
+};
+/** Dropdown order: lead, generic, the non-developer roles, then the developer ones; templates not listed come last. */
+const templateRank = (t: string) => { const i = Object.keys(TEMPLATE_LABELS).indexOf(t); return i < 0 ? 99 : i; };
+
 function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone: (removed?: boolean) => void }) {
   const [routing, setRouting] = useState<string[]>(node.edit?.routing ?? []);
   const [a, setA] = useState({ name: '', role: '', template: 'generic', dir: '', description: '' });
@@ -631,8 +641,8 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
         <div className="grid grid-cols-2 gap-2">
           <div><span className={label}>Name</span><input className={field} placeholder="Ada" value={a.name} onChange={set('name')} /></div>
           <div><span className={label}>Role</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
-          <div><span className={label}>Template</span>
-            <select className={field} value={a.template} onChange={set('template')}>{org.templates.map((t) => <option key={t} value={t}>{t === 'lead' ? 'lead ★' : t}</option>)}</select></div>
+          <div className="col-span-2"><span className={label}>Template</span>
+            <select className={field} value={a.template} onChange={set('template')}>{[...org.templates].sort((x, y) => templateRank(x) - templateRank(y)).map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t] ?? t}</option>)}</select></div>
           <div><span className={label}>Work folder</span><input className={field} placeholder="(whole project)" value={a.dir} onChange={set('dir')} /></div>
         </div>
         <span className={label}>Description — when to give it work</span>

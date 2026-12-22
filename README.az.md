@@ -40,7 +40,7 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 | İstəyirəm… | Belə edin |
 |---|---|
 | Öz layihəmi (otaq) əlavə edim | 🕸 Map → **＋ Project**: yeni boş qovluq və ya kompüterdəki mövcud qovluq (**Choose…**). Və ya `npm run office` → **Add a project**. Binada üç komanda otağı var: artıq layihələr xəritədə və söhbətlərdə olur, 3D-də yox |
-| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: frontend, backend, iOS, Android, marketinq, lead…) — və ya 🕸 Map-da layihəni seçin → ✏️ Edit |
+| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: copywriter, dizayner, analitik, dəstək, marketinq, frontend, backend, iOS, Android, lead…) — və ya 🕸 Map-da layihəni seçin → ✏️ Edit |
 | Agentin qaydasını, qadağasını dəyişim | 🕸 Map → işçiyə klik → ✏️ Edit, və ya `npm run office` |
 | Ofisin, Rəhbərin adını dəyişim | 🕸 Map → öz kartınıza (ən yuxarı) klik → ✏️ Edit |
 | Rəhbərin öz qaydalarını dəyişim | 🕸 Map → Rəhbərə klik → ✏️ Edit (və ya `office/rehber.md`) |

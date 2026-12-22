@@ -88,6 +88,8 @@ async function newAgent(projectId) {
   const tpl = await choose('Start from which template?', listTemplates(), (t) => ({
     generic: 'generic — any kind of work', frontend: 'frontend — web screens', backend: 'backend — API, database', ios: 'ios — iPhone app',
     android: 'android — Android app', marketing: 'marketing — ads, posts, videos', lead: 'lead ★ — splits work between the team',
+    analyst: 'analyst — data, reports', copywriter: 'copywriter — texts, posts, newsletters', designer: 'designer — visuals, logos, slides',
+    support: 'support — customer replies, FAQs',
   })[t] ?? t) ?? 'generic';
   const dir = (await ask('Work folder inside the project (Enter = whole project)')).replace(/^\.?\/?/, '');
   const description = await ask('One sentence: what should be given to this agent? (Enter = from template)');
