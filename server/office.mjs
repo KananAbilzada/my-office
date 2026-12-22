@@ -63,7 +63,8 @@ export function agentModel(projectId, agent, officeModel) {
 }
 
 // The AI a worker moves to when its own AI hits the plan limit (tasks.mjs → onLimit). Off unless set for that worker:
-// workers — agents/<agent>.md → "limitFallback:"; the office's own agents (Boss, Hannah) — office.json → "agentLimitFallbacks".
+// workers — agents/<agent>.md → "limitFallback:", "limitFallbackEffort:"; the office's own agents (Boss, Hannah) — office.json →
+// "agentLimitFallbacks", "agentLimitFallbackEfforts". Returns { model, effort } (effort null: the chat's own effort stays).
 // null: no move, the chat waits for the reset (office.json → "limitResume": false — it just stops).
 export function agentLimitFallback(projectId, agent) {
   if (!agent || agent === 'main') return null;
@@ -71,12 +72,12 @@ export function agentLimitFallback(projectId, agent) {
     const text = fs.readFileSync(path.join(agentsDir(projectId), `${agent}.md`), 'utf8');
     const fm = text.match(/^---\s*\n([\s\S]*?)\n---/)?.[1] ?? '';
     const m = fm.match(/^limitFallback:\s*["']?([\w.\-[\]/:@]+)["']?\s*$/m)?.[1]?.trim();
-    return m && m !== 'inherit' && m !== 'off' ? m : null;
+    return m && m !== 'inherit' && m !== 'off' ? { model: m, effort: effortOk(fm.match(/^limitFallbackEffort:\s*["']?(\w+)/m)?.[1]) } : null;
   } catch { return null; }
 }
 export function officeAgentLimitFallback(settings, agent) {
   const m = settings?.agentLimitFallbacks?.[agent];
-  return typeof m === 'string' && m && m !== 'inherit' ? m : null;
+  return typeof m === 'string' && m && m !== 'inherit' ? { model: m, effort: effortOk(settings?.agentLimitFallbackEfforts?.[agent]) } : null;
 }
 
 function roster(projects) {

@@ -85,16 +85,18 @@ async function newAgent(projectId) {
   const name = await ask('Name (shown in the office, e.g. "Ada")');
   if (!name) return;
   const role = await ask('Role (e.g. "iOS developer")', 'Developer');
-  const tpl = await choose('Start from which template?', listTemplates(), (t) => ({
+  const tpl = await choose('Start from which template?', [...listTemplates(), 'custom'], (t) => ({
     generic: 'generic — any kind of work', frontend: 'frontend — web screens', backend: 'backend — API, database', ios: 'ios — iPhone app',
     android: 'android — Android app', marketing: 'marketing — ads, posts, videos', lead: 'lead ★ — splits work between the team',
     analyst: 'analyst — data, reports', copywriter: 'copywriter — texts, posts, newsletters', designer: 'designer — visuals, logos, slides',
-    support: 'support — customer replies, FAQs',
+    support: 'support — customer replies, FAQs', custom: '✎ custom — write your own instructions',
   })[t] ?? t) ?? 'generic';
+  const instructions = tpl === 'custom' ? await ask('Instructions: what it does and how it works (one line, more can be added in its file later)') : undefined;
+  if (tpl === 'custom' && !instructions) return console.log(c.y('  No instructions written: no agent was added.'));
   const dir = (await ask('Work folder inside the project (Enter = whole project)')).replace(/^\.?\/?/, '');
   const description = await ask('One sentence: what should be given to this agent? (Enter = from template)');
   const id = await ask('Short id', slug(role) || slug(name));
-  const r = addAgent({ project: p.id, name, role, id, template: tpl, dir, description, teamLead: tpl === 'lead' });
+  const r = addAgent({ project: p.id, name, role, id, template: tpl, dir, description, instructions, teamLead: tpl === 'lead' });
   console.log(c.g(`  ✓ ${name} added. Rules file: ${r.file}`));
   console.log(c.dim('  The office updates by itself. Tell the Boss about the new worker by editing office/rehber.md (routing), or in the Map.'));
   if (await yes('Open the rules file now to edit?')) openInEditor(path.join(ROOT, r.file));

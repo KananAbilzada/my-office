@@ -16,6 +16,12 @@ function withOfficeTools({ officeTools, instructions, onHook, ...options }) {
   return { ...options, mcpServers: { office: server }, allowedTools: officeTools.map((t) => `mcp__office__${t.name}`) };
 }
 
+// While you are signed out, Claude Code calls its models just "Opus", "Sonnet"...: the version comes from the id then (claude-opus-5-6 → Opus 5.6)
+function modelName(id, shown) {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id);
+  return /\d/.test(shown ?? '') || !m ? shown ?? id : `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
+}
+
 // Models Claude Code itself offers for this account (its /model list): no message is sent, no tokens spent
 async function readModels() {
   let release, timer;
@@ -29,7 +35,7 @@ async function readModels() {
     const models = new Map(); // full model id → name; "default" only repeats one of the others
     for (const m of list) {
       const id = m.resolvedModel ?? m.value;
-      if (m.value !== 'default' && id.startsWith('claude-') && !models.has(id)) models.set(id, { id, name: m.displayName });
+      if (m.value !== 'default' && id.startsWith('claude-') && !models.has(id)) models.set(id, { id, name: modelName(id, m.displayName) });
     }
     if (!models.size) throw new Error('Claude returned no models');
     return [...models.values()];
@@ -47,7 +53,8 @@ export const claude = {
   // hooks: Claude sends its events itself through the project's hooks (scripts/connect.mjs)
   caps: { fast: true, rewindFiles: true, suggestions: true },
   query: ({ prompt, options }) => query({ prompt, options: { ...engineOptions(), ...withOfficeTools(options) } }),
-  // read once per office start
+  // read once per office start, and again after a sign-in or sign-out (accounts.mjs): the list depends on the account
+  forgetModels() { modelCache = { list: [], engine: null }; },
   models() {
     const engine = claudeEngine();
     const key = `${engine.path}:${engine.version}`;

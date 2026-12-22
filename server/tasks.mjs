@@ -149,7 +149,7 @@ function chromeTabHooks() {
 // onReply(replyTo, { ok, text, from }): a question asked of a worker is done (ask_teammate) — the answer goes back to the asker
 // modelFor(c): the worker's own model (from the agent file) or null → the office default model
 // compactWindow(): auto-compaction window (in tokens, ≥100000); 150000 if not given
-// limitFallbackFor(c): the AI this chat moves to at its AI's plan limit (null: wait for the reset)
+// limitFallbackFor(c): the AI this chat moves to at its AI's plan limit, { model, effort } (null: wait for the reset)
 // effortFor(c): the agent's own effort (agent file / office.json → agentEfforts) or null → the office default
 export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined, limitFallbackFor = () => null }) {
   // c.pick: the model picked in the panel for this chat (wins over the agent's own model); if none — the agent's own model, then the office default
@@ -457,6 +457,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       c.limitBack = null;
       if ((c.pick ?? null) === back.to) {
         c.pick = back.pick;
+        if ('effortPick' in back) c.effortPick = back.effortPick;
         say(c, 'note', `↩ Back to ${PROVIDERS[back.provider]?.label ?? back.provider}: its plan limit has reset`);
       }
     }
@@ -767,12 +768,14 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     if (c.running || !convs.has(convKey(c.project, c.agent, c.id))) return; // a new message came meanwhile, or the chat was deleted
     const what = busy ? `${label} is overloaded right now` : `${label} plan limit reached${reset ? ` · resets ${clock(reset)}` : ''}`;
     // the worker's backup AI (off unless set for that worker): the chat moves there at once and comes back after the reset
-    const fb = busy ? null : limitFallbackFor(c);
+    const backup = busy ? null : limitFallbackFor(c);
+    const fb = backup?.model;
     if (fb && providerOf(fb).id !== provider.id && (!c.limitBack || c.limitBack.provider === provider.id)) {
-      c.limitBack = c.limitBack ?? { pick: c.pick ?? null, to: fb, provider: provider.id, at: reset ?? Date.now() + LIMIT_RETRY[0] };
+      c.limitBack = c.limitBack ?? { pick: c.pick ?? null, to: fb, provider: provider.id, at: reset ?? Date.now() + LIMIT_RETRY[0], ...(backup.effort ? { effortPick: c.effortPick ?? null } : {}) };
       c.pick = fb;
+      if (backup.effort) c.effortPick = backup.effort;
       c.limit = { provider: provider.id, at: Date.now(), tries: prev + 1 };
-      say(c, 'note', `⏸ ${what}. Continuing on ${fb} meanwhile${reset ? `; back to ${label} after ${clock(reset)}` : ''}.`);
+      say(c, 'note', `⏸ ${what}. Continuing on ${fb}${backup.effort ? ` (${backup.effort})` : ''} meanwhile${reset ? `; back to ${label} after ${clock(reset)}` : ''}.`);
       tellAsker(c, `${label} hit its plan limit: the work moved to ${fb} and goes on.`);
       publishState(c);
       return checkLimits();
@@ -1115,6 +1118,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const c = conv(projectId, agent, convId);
       if ((c.effortPick ?? null) === (effort ?? null)) return { conv: c.id };
       c.effortPick = effort ?? null;
+      if (c.limitBack) delete c.limitBack.effortPick; // picked by hand: it stays after the move back too
       save();
       say(c, 'note', `🎚 Effort: ${effortOf(c) ?? 'default'}${effort ? '' : ' (the worker\'s own)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
       publishState(c);

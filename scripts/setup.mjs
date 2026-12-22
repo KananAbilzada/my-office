@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // First-time setup (and safe to run again): `npm run setup`, or double-click Start.command on a Mac.
-//   1. checks Node and Claude Code
+//   1. checks Node
 //   2. installs packages and builds the office page (only when needed)
 //   3. creates office.json (asks the office name and your name) and picks a free port
 //   4. copies your starting files from defaults/ (rules, the Demo Studio) and connects the Demo Studio
@@ -39,14 +39,11 @@ const portFree = (port) => new Promise((res) => {
 
 console.log(`\n${c.b('🏢 My Office — setup')}`);
 
-// 1. Node and Claude Code
+// 1. Node
 step('Checking your computer');
 const major = Number(process.versions.node.split('.')[0]);
 if (major < 18) die(`Node ${process.versions.node} is too old. Install the LTS version from https://nodejs.org and run this again.`);
 ok(`Node ${process.versions.node}`);
-const claude = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8' });
-if (claude.status === 0) ok('Claude Code found');
-else console.log(`  ${c.y('!')} Claude Code is not installed. You can use free AI models instead (next questions), or\n    install it from https://claude.com/claude-code and run ${c.b('claude')} once to log in.`);
 
 // 2. packages and the office page
 step('Installing packages (first time takes a few minutes)');
@@ -80,29 +77,6 @@ if (fs.existsSync(OFFICE)) {
   office.name = await ask('Office name', office.ownerName && office.ownerName !== 'You' ? `${office.ownerName}'s Office` : office.name);
   office.bossName = await ask('Name of the Boss (the agent who hands out tasks)', office.bossName);
 }
-// the office's default AI: every agent without its own model uses it
-if (!fs.existsSync(OFFICE)) {
-  const found = claude.status === 0;
-  const pick = (await ask(`Which AI should your agents use? 1 = Claude${found ? ' (found on this computer)' : ''}, 2 = ChatGPT (your ChatGPT account, through OpenAI's Codex, about 370 MB), 3 = Gemini (your Google account, through Google's Antigravity CLI, about 110 MB)`, found ? '1' : '2')).trim();
-  if (pick === '2' || pick === '3') {
-    const name = pick === '2' ? 'ChatGPT' : 'Gemini';
-    step(`Connecting ${name}`);
-    const ai = pick === '2' ? (await import('../server/providers/codex.mjs')).codex : (await import('../server/providers/gemini.mjs')).gemini;
-    const { url } = await ai.login();
-    console.log(`  Sign in with your ${name === 'ChatGPT' ? 'ChatGPT' : 'Google'} account in the browser.${url ? ` If it did not open: ${url}` : ''}`);
-    let signedIn = null;
-    for (let i = 0; i < 300 && !signedIn; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
-      signedIn = await ai.account().catch(() => null);
-    }
-    if (!signedIn) { ai.stop(); die(`${name} sign-in did not finish. Run this again, or choose Claude.`); }
-    const model = (await ai.models())[0];
-    ai.stop(); // the office starts it again when it needs it
-    if (!model) die(`${name} returned no models. Run this again, or choose Claude.`);
-    office.model = model.id;
-    ok(`Default AI: ${model.name} (${name}${signedIn.email ? `, ${signedIn.email}` : ''})`);
-  } else ok('Default AI: Claude');
-}
 if (!office.port) {
   let port = 4800;
   while (!(await portFree(port)) && port < 4900) port++;
@@ -126,6 +100,7 @@ if (fs.existsSync(path.join(ROOT, 'projects', 'demo'))) ok('Demo Studio');
 console.log(`\n${c.g(c.b('Done!'))} Your office: ${c.b(URL_)}`);
 console.log(`
   Next:
+    Open the office: it asks which AI to connect (Claude, ChatGPT or Gemini). Nothing signs in before you pick one.
     ${c.b('npm run office')}       add your own projects and agents, edit rules and limits
     ${c.b('npm run connect -- <id> "/path/to/project" --room "Name"')}   connect a project folder
     Docs: README.md · docs/DESIGN.md (your own 3D design)`);

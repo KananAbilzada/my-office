@@ -57,14 +57,15 @@ export function updateOffice(patch) {
     }
     if (Object.keys(m).length) o.agentModels = m; else delete o.agentModels;
   }
-  // effort of the office's own agents: { main: "max" }; "inherit" → the office default
-  if (patch.agentEfforts && typeof patch.agentEfforts === 'object') {
-    const m = { ...(o.agentEfforts ?? {}) };
-    for (const [agent, v] of Object.entries(patch.agentEfforts)) {
+  // effort of the office's own agents: { main: "max" }; "inherit" → the office default. agentLimitFallbackEfforts: with their backup AI
+  for (const key of ['agentEfforts', 'agentLimitFallbackEfforts']) {
+    if (!patch[key] || typeof patch[key] !== 'object') continue;
+    const m = { ...(o[key] ?? {}) };
+    for (const [agent, v] of Object.entries(patch[key])) {
       if (!/^[\w-]{1,40}$/.test(agent)) continue;
       if (EFFORTS.includes(v)) m[agent] = v; else delete m[agent];
     }
-    if (Object.keys(m).length) o.agentEfforts = m; else delete o.agentEfforts;
+    if (Object.keys(m).length) o[key] = m; else delete o[key];
   }
   // an AI's plan limit: wait and continue by itself (default on)
   if (typeof patch.limitResume === 'boolean') { if (patch.limitResume) delete o.limitResume; else o.limitResume = false; }
@@ -148,6 +149,10 @@ export function updateAgent(project, agent, patch) {
     if (typeof patch.limitFallback === 'string' && patch.limitFallback !== 'inherit' && MODEL_RE.test(patch.limitFallback)) fmSet(doc.fm, 'limitFallback', patch.limitFallback);
     else doc.fm = doc.fm.filter(([k]) => k !== 'limitFallback');
   }
+  if (patch.limitFallbackEffort !== undefined) {
+    if (EFFORTS.includes(patch.limitFallbackEffort)) fmSet(doc.fm, 'limitFallbackEffort', patch.limitFallbackEffort);
+    else doc.fm = doc.fm.filter(([k]) => k !== 'limitFallbackEffort');
+  }
 
   if (Array.isArray(patch.sections)) {
     const misplaced = patch.sections.find((s) => isLimitsTitle(s.title));
@@ -221,9 +226,10 @@ export function listTemplates() {
 
 /**
  * New agent: a worker in project.json, agents/<id>.md from a template.
- * { project, name, role, id?, template?, dir?, description?, teamLead? }
+ * { project, name, role, id?, template?, dir?, description?, teamLead?, instructions? }
+ * template "custom": the rules are your own text (instructions); only the intro line and the basic limits come from "generic".
  */
-export function addAgent({ project, name, role, id, template = 'generic', dir, description, teamLead = false }) {
+export function addAgent({ project, name, role, id, template = 'generic', dir, description, teamLead = false, instructions }) {
   const pj = readProject(project);
   name = oneLine(name, 40) || fail('Name is required');
   role = oneLine(role, 60) || 'Team member';
@@ -233,12 +239,20 @@ export function addAgent({ project, name, role, id, template = 'generic', dir, d
   dir = dir ? String(dir).trim().replace(/^\/+|\/+$/g, '') : '';
   if (dir && (dir.includes('..') || path.isAbsolute(dir))) fail('Work folder must be a folder inside the project');
 
+  const own = template === 'custom' ? clean(instructions, 20000).trim() || fail('Custom agent: write its instructions') : null;
   const tpl = listTemplates().includes(template) ? template : 'generic';
   const room = pj.room ?? project;
   const fill = (t) => t.replaceAll('{{name}}', name).replaceAll('{{role}}', role).replaceAll('{{id}}', id)
     .replaceAll('{{room}}', room).replaceAll('{{folder}}', dir ? `\`${dir}/\`` : 'the project folder')
     .replaceAll('{{folderPlain}}', dir || '.');
   const doc = parseAgent(fill(fs.readFileSync(path.join(TEMPLATES, `${tpl}.md`), 'utf8')));
+  if (own) {
+    const mine = parseAgent(`\n${own}`).sections.map((s) => ({ ...s, title: s.title ?? 'Instructions' }));
+    const limits = doc.sections.find((s) => isLimitsTitle(s.title));
+    // a limits section of your own is added to the basic limits
+    for (const s of mine.filter((x) => isLimitsTitle(x.title))) limits.body = `${limits.body}\n${s.body}`.trim();
+    doc.sections = [...doc.sections.filter((s) => !s.title || s === limits), ...mine.filter((s) => !isLimitsTitle(s.title))];
+  }
   fmSet(doc.fm, 'name', id);
   if (description) fmSet(doc.fm, 'description', oneLine(description, 600));
   if (!fmGet(doc.fm, 'model')) fmSet(doc.fm, 'model', 'inherit');

@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
-import { OTHER_AIS, otherAi } from './index.mjs';
+import { PROVIDERS, OTHER_AIS, otherAi } from './index.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -53,14 +53,16 @@ function claudeSignedIn() {
   }));
 }
 
+let wasSigned; // Claude's last known sign-in state
 export async function accounts() {
   forgetAccounts();
   const c = claudeAccount();
   const signed = await claudeSignedIn();
+  if (signed !== wasSigned) { wasSigned = signed; PROVIDERS.claude.forgetModels(); }
   const expired = signed === false;
   const list = [{
     id: 'claude', name: 'Claude', signIn: 'Sign in to Claude', connected: !!c && !expired, expired: expired && !!c, account: c?.label ?? null, org: c?.org ?? null,
-    note: expired ? (c ? 'Your sign-in has expired: workers can\'t work with Claude. Click “Sign in to Claude” (Terminal opens), finish signing in there, then click “Refresh”.' : 'Not signed in.')
+    note: expired ? (c ? 'Your sign-in has expired: workers can\'t work with Claude. Click “Sign in to Claude” (Terminal opens), finish signing in there, then click “Refresh”.' : 'Not signed in: click “Sign in to Claude”. Terminal opens, then the sign-in page in your browser. Usage counts against your Claude plan.')
       : c?.accountTools ? 'Claude in Chrome and claude.ai connectors (Slack, Gmail...) are tied to this account: sign in with the same account in the Chrome extension too.' : null,
   }];
   // ChatGPT (OpenAI Codex), Gemini (Google Antigravity CLI): if installed, the engine itself reports the account, no tokens spent

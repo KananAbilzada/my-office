@@ -19,7 +19,7 @@ AI agentləriniz üçün 3D ofis: **Claude**, **ChatGPT** və **Gemini**, hər b
 
 Lazımdır:
 1. **Node.js** (LTS) — https://nodejs.org
-2. **Claude Code**, Claude hesabınızla daxil olunmuş — https://claude.com/claude-code (bir dəfə `claude` yazıb daxil olun). Claude hesabınız yoxdur? Quraşdırma əvəzinə ChatGPT-ni qoşa bilər: [AI seçmək](#ai-seçmək).
+2. **Bir AI-da hesab**: Claude, ChatGPT və ya Gemini. Bunun üçün heç nə quraşdırmaq lazım deyil: ofis ilk dəfə açılanda hansını qoşmaq istədiyinizi soruşur, girişi oradan edirsiniz. Bax: [AI seçmək](#ai-seçmək).
 
 Sonra:
 
@@ -40,7 +40,7 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 | İstəyirəm… | Belə edin |
 |---|---|
 | Öz layihəmi (otaq) əlavə edim | 🕸 Map → **＋ Project**: yeni boş qovluq və ya kompüterdəki mövcud qovluq (**Choose…**). Və ya `npm run office` → **Add a project**. Binada üç komanda otağı var: artıq layihələr xəritədə və söhbətlərdə olur, 3D-də yox |
-| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: copywriter, dizayner, analitik, dəstək, marketinq, frontend, backend, iOS, Android, lead…) — və ya 🕸 Map-da layihəni seçin → ✏️ Edit |
+| Agent əlavə edim | `npm run office` → **Add an agent** (şablon: copywriter, dizayner, analitik, dəstək, marketinq, frontend, backend, iOS, Android, lead… və ya təlimatı özünüz yazmaq üçün **✎ Custom**) — və ya 🕸 Map-da layihəni seçin → ✏️ Edit |
 | Agentin qaydasını, qadağasını dəyişim | 🕸 Map → işçiyə klik → ✏️ Edit, və ya `npm run office` |
 | Ofisin, Rəhbərin adını dəyişim | 🕸 Map → öz kartınıza (ən yuxarı) klik → ✏️ Edit |
 | Rəhbərin öz qaydalarını dəyişim | 🕸 Map → Rəhbərə klik → ✏️ Edit (və ya `office/rehber.md`) |
@@ -60,7 +60,7 @@ Hər işçi başqa AI ilə işləyə bilər, hamısı eyni vaxtda. Hər AI-ı ş
 | ChatGPT | OpenAI-ın [Codex App Server](https://developers.openai.com/codex/app-server)-i | brauzerdə "Sign in with ChatGPT" | ChatGPT planınız |
 | Gemini | Google-un [Antigravity CLI](https://antigravity.google/docs/cli/acp/)-ı (`agy acp`) | brauzerdə "Continue with Google" | Google AI planınız (Free, Pro, Ultra) |
 
-Öz AI-ı seçilməyən işçi ofisin standart AI-ı ilə işləyir (quraşdırmada seçilir).
+Öz AI-ı seçilməyən işçi ofisin standart AI-ı ilə işləyir: ilk qoşduğunuz AI.
 
 - **Bir işçi:** 🕸 Map → işçiyə klikləyin → panelin yuxarısında **AI** (Rəhbər üçün də). Və ya işçinin faylında `model:` (Rəhbər: `office.json`-da `"agentModels": { "main": ... }`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, ya da ofisin standartı üçün `inherit`.
 - **Bütün ofis:** 🕸 Map → ofis → **Edit** → **Default AI**. Və ya `office.json`-da `"model"`.

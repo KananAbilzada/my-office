@@ -15,7 +15,7 @@ type OrgNode = {
   name: string; role: string; color: string; summary?: string; project?: string; agent?: string;
   model?: string; effort?: string | null; rulesFile?: string; dir?: string; path?: string; disconnected?: boolean;
   rules: Section[]; limits: string[]; access: Access[]; live?: Live;
-  edit?: { description?: string; model?: string; effort?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string; limitFallback?: string };
+  edit?: { description?: string; model?: string; effort?: string; limits?: string[]; sections?: { title: string | null; body: string }[]; id?: string; routing?: string[]; rulesOf?: string; modelAgent?: string; limitFallback?: string; limitFallbackEffort?: string };
 };
 type OrgEdge = { from: string; to: string; kind: EdgeKind; label: string };
 type EdgeKind = 'command' | 'assign' | 'member' | 'leads' | 'ask';
@@ -143,6 +143,8 @@ export function OrgMap() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [setOpen]);
+  // closed: the next opening starts clean (a selected node used to keep the New project form hidden)
+  useEffect(() => { if (!open) { setSel(null); setAdding(false); } }, [open]);
 
   const L = useMemo(() => (org ? layout(org) : null), [org]);
   const focus = hover ?? sel;
@@ -183,7 +185,7 @@ export function OrgMap() {
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/6 px-2.5 py-1 hover:bg-white/10">
                 <input type="checkbox" checked={showAsk} onChange={(e) => setShowAsk(e.target.checked)} /> ask_teammate lines
               </label>
-              <button onClick={() => setAdding(true)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Create a new project (room)">＋ Project</button>
+              <button onClick={() => { setSel(null); setAdding(true); }} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Create a new project (room)">＋ Project</button>
               <button onClick={() => setOpen(false)} className="rounded-lg bg-white/8 px-3 py-1 font-semibold hover:bg-white/14" title="Esc">✕ Close</button>
             </div>
           </div>
@@ -228,7 +230,7 @@ export function OrgMap() {
                     return (
                       <g key={n.id} transform={`translate(${p.x - W / 2},${p.y - H / 2})`} opacity={dim ? 0.3 : 1}
                         className="cursor-pointer" onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)}
-                        onClick={(ev) => { ev.stopPropagation(); setSel(n.id); }}>
+                        onClick={(ev) => { ev.stopPropagation(); setAdding(false); setSel(n.id); }}>
                         <rect width={W} height={H} rx={isProject ? 10 : 14}
                           fill={isProject ? (n.disconnected ? '#151821' : '#121a2e') : '#121520'}
                           stroke={isSel ? '#ffffff' : n.live?.working ? '#3ecf8e' : isProject ? '#2c3b63' : '#262b38'}
@@ -266,7 +268,7 @@ export function OrgMap() {
 
             {/* detail panel */}
             <AnimatePresence>
-              {adding && !node && <AddProject onDone={(id) => { setAdding(false); fresh = true; reloadRef.current(); if (id) setTimeout(() => setSel(`p:${id}`), 300); }} />}
+              {adding && !node && <AddProject key="add-project" onDone={(id) => { setAdding(false); fresh = true; reloadRef.current(); if (id) setTimeout(() => setSel(`p:${id}`), 300); }} />}
               {node && org && <Detail key={node.id} node={node} org={org} reload={() => reloadRef.current()} onPick={setSel} onClose={() => setSel(null)} onChat={() => {
                 setOpen(false);
                 if (node.id === 'rehber') openTasks(LEAD);
@@ -415,10 +417,15 @@ export function OrgMapButton() {
   const setOpen = useOrgMap((s) => s.setOpen);
   // “＋ Add AI…” in the chat's model list (web/tasks.js) opens the same AI accounts window too
   const [accounts, setAccounts] = useState(false);
+  // no AI is connected (e.g. the first start): the window opens by itself, nothing signs in until you pick an AI
+  const [first, setFirst] = useState(false);
+  useEffect(() => {
+    post<{ accounts: AiAccount[] }>('/api/ai/accounts', {}).then((r) => { if (r.accounts.length && !r.accounts.some((a) => a.connected)) { setFirst(true); setAccounts(true); } }).catch(() => {});
+  }, []);
   useEffect(() => { const on = () => setAccounts(true); addEventListener('office:add-ai', on); return () => removeEventListener('office:add-ai', on); }, []);
   return (
     <>
-    {accounts && <AccountsPanel onClose={() => { setAccounts(false); dispatchEvent(new Event('office:ai-changed')); }} />}
+    {accounts && <AccountsPanel first={first} onClose={() => { setAccounts(false); setFirst(false); dispatchEvent(new Event('office:ai-changed')); }} />}
     <button onClick={() => setOpen(true)} className="panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold hover:bg-white/8" title="Office map: who reports to whom, rules, access">
       🕸 Map
     </button>
@@ -491,13 +498,29 @@ function Sections({ value, onChange }: { value: SectionText[]; onChange: (v: Sec
 }
 
 // The AI a worker moves to when its own AI hits the plan limit (server/tasks.mjs → onLimit). Off by default, per worker.
-function LimitFallback({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+const aiOf = (model: string) => (model.startsWith('chatgpt/') ? 'chatgpt' : model.startsWith('gemini/') ? 'gemini' : 'claude');
+function LimitFallback({ value, onChange, effort, onEffort, own }: { value: string; onChange: (v: string) => void; effort: string; onEffort: (v: string) => void; own?: string }) {
   return (
     <>
-      <span className={label}>When its AI hits the plan limit — move to</span>
-      <AiSelect value={value} onChange={onChange} inherit="Off — wait for the reset" />
+      <span className={label}>When its AI hits the plan limit — move to (AI and effort)</span>
+      <div className="flex gap-1.5">
+        <div className="min-w-0 flex-1"><AiSelect value={value} onChange={onChange} inherit="Off — wait for the reset" /></div>
+        <EffortSelect value={value === 'inherit' ? 'inherit' : effort} onChange={onEffort} inherit="Same" disabled={value === 'inherit'} />
+      </div>
+      {value !== 'inherit' && own && aiOf(own) === aiOf(value) && <p className="mt-1 text-[11.5px] text-amber-300">This is the same AI account as the worker's own, so it shares the limit and the chat will wait. Pick a model of another AI.</p>}
       <p className="mt-1 text-[11.5px] text-muted">If an AI is picked, the chat moves there at once with the chat so far, and back after the first AI's limit resets. Off: the chat waits and continues by itself after the reset (or stops, if that is turned off in the office settings).</p>
     </>
+  );
+}
+
+/** Effort (low…max), next to a model list */
+function EffortSelect({ value, onChange, inherit, disabled }: { value: string; onChange: (v: string) => void; inherit: string; disabled?: boolean }) {
+  return (
+    <select className={`${field} !w-[104px] shrink-0 disabled:opacity-40`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
+      title="Effort: how hard the AI thinks before answering. Higher = better on hard tasks, but slower and uses more of the plan.">
+      <option value="inherit">{inherit}</option>
+      {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
+    </select>
   );
 }
 
@@ -505,15 +528,16 @@ function LimitFallback({ value, onChange }: { value: string; onChange: (v: strin
 function RulesEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boolean) => void }) {
   const [sections, setSections] = useState<SectionText[]>(node.edit?.sections ?? []);
   const [fallback, setFallback] = useState(node.edit?.limitFallback ?? 'inherit');
+  const [fallbackEffort, setFallbackEffort] = useState(node.edit?.limitFallbackEffort ?? 'inherit');
   const { busy, err, run } = useSave(onDone);
   const who = node.edit?.modelAgent;
   const save = () => run(async () => {
     await post('/api/org/rules', { which: node.edit!.rulesOf, sections });
-    if (who && fallback !== (node.edit?.limitFallback ?? 'inherit')) await post('/api/org/office', { patch: { agentLimitFallbacks: { [who]: fallback } } });
+    if (who) await post('/api/org/office', { patch: { agentLimitFallbacks: { [who]: fallback }, agentLimitFallbackEfforts: { [who]: fallback === 'inherit' ? 'inherit' : fallbackEffort } } });
   });
   return (
     <div>
-      {who && <LimitFallback value={fallback} onChange={setFallback} />}
+      {who && <LimitFallback value={fallback} onChange={setFallback} effort={fallbackEffort} onEffort={setFallbackEffort} own={node.model} />}
       <span className={label}>Rules</span>
       <Sections value={sections} onChange={setSections} />
       <p className="mt-3 text-[11.5px] text-muted">Changes are written to {node.rulesFile} and apply from the next message.</p>
@@ -567,11 +591,7 @@ function ModelPick({ node, onSaved }: { node: OrgNode; onSaved: () => void }) {
       <span className={`${label} !mt-0`}>AI and effort — what {node.name} uses by default</span>
       <div className="flex gap-1.5">
         <div className="min-w-0 flex-1"><AiSelect value={node.edit?.model ?? 'inherit'} onChange={(v) => save('model', v)} inherit="Office default" /></div>
-        <select className={`${field} !w-[104px] shrink-0`} value={node.edit?.effort ?? 'inherit'} onChange={(e) => save('effort', e.target.value)}
-          title="Effort: how hard the AI thinks before answering. Higher = better on hard tasks, but slower and uses more of the plan.">
-          <option value="inherit">Default</option>
-          {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
-        </select>
+        <EffortSelect value={node.edit?.effort ?? 'inherit'} onChange={(v) => save('effort', v)} inherit="Default" />
       </div>
       {(busy || err) && <div className={`mt-1 text-[11.5px] ${err ? 'text-red-300' : 'text-muted'}`}>{err || 'Saving…'}</div>}
     </div>
@@ -584,11 +604,13 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
   const [description, setDescription] = useState(node.edit?.description ?? '');
   const [model, setModel] = useState(node.edit?.model ?? 'inherit');
   const [fallback, setFallback] = useState(node.edit?.limitFallback ?? 'inherit');
+  const [effort, setEffort] = useState(node.edit?.effort ?? 'inherit');
+  const [fallbackEffort, setFallbackEffort] = useState(node.edit?.limitFallbackEffort ?? 'inherit');
   const [limits, setLimits] = useState<string[]>(node.edit?.limits ?? []);
   const [sections, setSections] = useState(node.edit?.sections ?? []);
   const { busy, err, run } = useSave(onDone);
   const project = node.project!.slice(2);
-  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, limitFallback: fallback, limits: limits.filter((l) => l.trim()), sections } }));
+  const save = () => run(() => post('/api/org/agent', { project, agent: node.agent, patch: { name, role, description, model, effort, limitFallback: fallback, limitFallbackEffort: fallback === 'inherit' ? 'inherit' : fallbackEffort, limits: limits.filter((l) => l.trim()), sections } }));
   const remove = () => { if (confirm(`Remove ${node.name} from the office? The rules file is kept in agents/.removed.`)) run(() => post('/api/org/agent/remove', { project, agent: node.agent }), true); };
   return (
     <div>
@@ -596,9 +618,12 @@ function AgentEditor({ node, onDone }: { node: OrgNode; onDone: (removed?: boole
         <div><span className={label}>Name</span><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div><span className={label}>Role</span><input className={field} value={role} onChange={(e) => setRole(e.target.value)} /></div>
       </div>
-      <span className={label}>AI — the model this worker uses</span>
-      <AiSelect value={model} onChange={setModel} inherit="Office default" />
-      <LimitFallback value={fallback} onChange={setFallback} />
+      <span className={label}>AI and effort — what this worker uses</span>
+      <div className="flex gap-1.5">
+        <div className="min-w-0 flex-1"><AiSelect value={model} onChange={setModel} inherit="Office default" /></div>
+        <EffortSelect value={effort} onChange={setEffort} inherit="Default" />
+      </div>
+      <LimitFallback value={fallback} onChange={setFallback} effort={fallbackEffort} onEffort={setFallbackEffort} own={model !== 'inherit' ? model : node.edit?.model === 'inherit' ? node.model : undefined} />
       <span className={label}>Description — when the Boss gives this agent work</span>
       <textarea className={`${field} h-20`} value={description} onChange={(e) => setDescription(e.target.value)} />
       <span className={`${label} !text-rose-300`}>Limits — things it must never do</span>
@@ -623,7 +648,7 @@ const templateRank = (t: string) => { const i = Object.keys(TEMPLATE_LABELS).ind
 
 function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone: (removed?: boolean) => void }) {
   const [routing, setRouting] = useState<string[]>(node.edit?.routing ?? []);
-  const [a, setA] = useState({ name: '', role: '', template: 'generic', dir: '', description: '' });
+  const [a, setA] = useState({ name: '', role: '', template: 'generic', dir: '', description: '', instructions: '' });
   const { busy, err, run } = useSave(onDone);
   const id = node.edit?.id ?? node.id.slice(2);
   const save = () => run(async () => {
@@ -651,7 +676,11 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
           <div><span className={label}>Name</span><input className={field} placeholder="Ada" value={a.name} onChange={set('name')} /></div>
           <div><span className={label}>Role</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
           <div className="col-span-2"><span className={label}>Template</span>
-            <select className={field} value={a.template} onChange={set('template')}>{[...org.templates].sort((x, y) => templateRank(x) - templateRank(y)).map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t] ?? t}</option>)}</select></div>
+            <select className={field} value={a.template} onChange={set('template')}>{[...org.templates].sort((x, y) => templateRank(x) - templateRank(y)).map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t] ?? t}</option>)}<option value="custom">✎ Custom — write it yourself</option></select></div>
+          {a.template === 'custom' && <div className="col-span-2"><span className={label}>Instructions — what it does and how it works</span>
+            <textarea className={`${field} h-32`} autoFocus value={a.instructions} onChange={set('instructions')}
+              placeholder={'You plan our events: find venues, compare prices, keep the schedule.\nAlways give three options with prices.'} />
+            <p className="mt-1 text-[11.5px] text-muted">Your text becomes its rules. The basic limits (only its own folder, no passwords in files) are added by themselves; everything can be changed later with ✏️ Edit.</p></div>}
           <div className="col-span-2"><span className={label}>Work folder</span>
             {folders?.length && !typeDir
               ? <select className={field} value={a.dir} onChange={(e) => (e.target.value === OTHER ? setTypeDir(true) : set('dir')(e))}>
@@ -675,11 +704,37 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
 
 // AI accounts: which account each AI uses in the office (server/providers/accounts.mjs). Claude signs in in Terminal, ChatGPT and Gemini in the browser.
 type AiAccount = { id: string; name: string; connected: boolean; expired?: boolean; installed?: boolean; signIn?: string; engine?: string; size?: string; account: string | null; org?: string | null; note: string | null };
-function AiAccounts() {
+function AiAccounts({ first = false }: { first?: boolean }) {
   const [list, setList] = useState<AiAccount[] | null>(null);
   const [msg, setMsg] = useState('');
-  const load = () => post<{ accounts: AiAccount[] }>('/api/ai/accounts', {}).then((r) => setList(r.accounts)).catch((e) => setMsg(String(e.message ?? e)));
+  const load = () => post<{ accounts: AiAccount[] }>('/api/ai/accounts', {}).then((r) => { setList(r.accounts); return r.accounts; }).catch((e) => { setMsg(String(e.message ?? e)); return null; });
   useEffect(() => { load(); }, []);
+  // after “Sign in”: checked every 3 seconds (up to 5 minutes), so “Refresh” is not needed
+  const [waiting, setWaiting] = useState<{ id: string; name: string; neverHadAi: boolean } | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    let alive = true, timer: ReturnType<typeof setTimeout>;
+    const until = Date.now() + 5 * 60_000;
+    const check = async () => {
+      const now = (await load())?.find((x) => x.id === waiting.id);
+      if (!alive) return;
+      if (!now?.connected) { if (Date.now() < until) timer = setTimeout(check, 3000); else setWaiting(null); return; }
+      setMsg(`✓ ${waiting.name} is connected.`);
+      // the very first AI of this office: every worker uses it from now on
+      if (waiting.neverHadAi) try {
+        const [ai, org] = await Promise.all([post<{ models: AiModel[]; claude: AiModel[] }>('/api/ai', {}), post<Org>('/api/org', {})]);
+        const model = (waiting.id === 'claude' ? ai.claude : ai.models).find((m) => aiOf(m.id) === waiting.id);
+        if (model && aiOf(org.settings.model ?? '') !== waiting.id) {
+          await post('/api/org/office', { patch: { model: model.id } });
+          setMsg(`✓ ${waiting.name} is connected. Every worker now uses ${model.name} (to change it: 🕸 Map → You → Edit).`);
+        }
+      } catch (e) { setMsg(String((e as Error).message ?? e)); }
+      dispatchEvent(new Event('office:ai-changed'));
+      setWaiting(null);
+    };
+    timer = setTimeout(check, 3000);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [waiting]);
   const [busy, setBusy] = useState('');
   const login = async (a: AiAccount) => {
     setMsg('');
@@ -689,9 +744,11 @@ function AiAccounts() {
     if (browser && !a.installed) setMsg(`Downloading ${a.name}, this can take a minute or two…`);
     try {
       const r = await post<{ opened: boolean; command?: string; url?: string }>('/api/ai/login', { id: a.id });
-      if (browser) setMsg(r.opened ? `Sign in with your ${a.name} account in the browser, then press “Refresh”.` : `Open this address in a browser: ${r.url}`);
-      else setMsg(r.opened ? 'Terminal opened: finish signing in there, then press “Refresh”.' : `Run this in Terminal: ${r.command}`);
+      if (browser) setMsg(r.opened ? `Sign in with your ${a.name} account in the browser, this window notices it by itself.` : `Open this address in a browser: ${r.url}`);
+      else setMsg(r.opened ? 'Terminal opened: finish signing in there, this window notices it by itself.' : `Run this in Terminal: ${r.command}`);
       load();
+      // “Change account”: already connected, there is nothing to wait for
+      if (!a.connected) setWaiting({ id: a.id, name: a.name, neverHadAi: first && !!list && !list.some((x) => x.connected || x.expired) });
     } catch (e) { setMsg(String((e as Error).message ?? e)); } finally { setBusy(''); }
   };
   return (
@@ -718,17 +775,17 @@ function AiAccounts() {
 }
 
 // “＋ Add AI…”: the AI accounts in their own window, without opening Edit. On close, new models show up in the list.
-function AccountsPanel({ onClose }: { onClose: () => void }) {
+function AccountsPanel({ onClose, first = false }: { onClose: () => void; first?: boolean }) {
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', esc); return () => removeEventListener('keydown', esc); }, []);
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60" onClick={onClose}>
       <div className="w-[440px] max-w-[92vw] rounded-xl border border-line bg-[#14161c] p-4 text-ink shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center">
-          <span className="text-[15px] font-semibold">Add AI</span>
+          <span className="text-[15px] font-semibold">{first ? 'Connect an AI to start' : 'Add AI'}</span>
           <button onClick={onClose} className="ml-auto text-muted hover:text-ink" title="Close (Esc)">✕</button>
         </div>
-        <p className="mb-2 text-[12px] text-muted">Sign in to your account once: that AI's models then show up in the list for every worker.</p>
-        <AiAccounts />
+        <p className="mb-2 text-[12px] text-muted">{first ? 'Your workers need at least one AI. Pick the one you have an account with; you can add the others later.' : "Sign in to your account once: that AI's models then show up in the list for every worker."}</p>
+        <AiAccounts first={first} />
         <div className="mt-3 flex justify-end"><button onClick={onClose} className={`${btn} bg-accent/80 hover:bg-accent`}>Done</button></div>
       </div>
     </div>

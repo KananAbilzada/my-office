@@ -21,7 +21,7 @@ A 3D office for your AI agents: **Claude**, **ChatGPT** and **Gemini**, each on 
 
 You need:
 1. **Node.js** (LTS) — https://nodejs.org
-2. **Claude Code**, logged in with your Claude account — https://claude.com/claude-code (run `claude` once and log in). No Claude account? Setup can connect ChatGPT instead, see [Choosing the AI](#choosing-the-ai).
+2. **An account with one AI**: Claude, ChatGPT or Gemini. Nothing to install for it: when the office opens for the first time it asks which one to connect, and you sign in from there. See [Choosing the AI](#choosing-the-ai).
 
 Then:
 
@@ -42,7 +42,7 @@ Everything is plain files; you never have to touch code.
 | I want to… | Do this |
 |---|---|
 | Add my own project (a room) | 🕸 Map → **＋ Project**: a new empty folder or a folder already on your computer (**Choose…**). Or `npm run office` → **Add a project**. The building has three team rooms: further projects are on the map and in their chats, not in 3D |
-| Add an agent | `npm run office` → **Add an agent** (pick a template: copywriter, designer, analyst, support, marketing, frontend, backend, iOS, Android, lead…) — or in the 🕸 Map: select a project → ✏️ Edit |
+| Add an agent | `npm run office` → **Add an agent** (pick a template: copywriter, designer, analyst, support, marketing, frontend, backend, iOS, Android, lead… or **✎ Custom** to write its instructions yourself) — or in the 🕸 Map: select a project → ✏️ Edit |
 | Change an agent's rules or limits | 🕸 Map → click the person → ✏️ Edit, or `npm run office` |
 | Rename the office or the Boss | 🕸 Map → click your own card (top) → ✏️ Edit, or `npm run office` |
 | Change the Boss's own rules | 🕸 Map → click the Boss → ✏️ Edit (or edit `office/rehber.md`) |
@@ -60,7 +60,7 @@ Every agent can run on a different AI, at the same time. Each AI runs on its mak
 | ChatGPT | OpenAI's [Codex App Server](https://developers.openai.com/codex/app-server) | "Sign in with ChatGPT" in the browser | your ChatGPT plan |
 | Gemini | Google's [Antigravity CLI](https://antigravity.google/docs/cli/acp/) (`agy acp`) | "Continue with Google" in the browser | your Google AI plan (Free, Pro, Ultra) |
 
-An agent with no AI of its own uses the office default, which setup sets.
+An agent with no AI of its own uses the office default: the first AI you connect.
 
 - **One agent:** 🕸 Map → click the agent → **AI** at the top of its panel (the Boss too). Or `model:` in its file (the Boss: `"agentModels": { "main": ... }` in `office.json`): `claude-opus-5-5`, `chatgpt/gpt-6.3-astra`, `gemini/gemini-4-neon`, or `inherit` for the office default.
 - **Whole office:** 🕸 Map → the office → edit → default AI. Or `"model"` in `office.json`.
