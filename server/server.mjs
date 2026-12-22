@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
-import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles } from './lib.mjs';
+import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles, readLinks } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
 import { providerOf, OTHER_AIS, otherAi, usageOf } from './providers/index.mjs';
@@ -298,6 +298,9 @@ function pickFolder() {
 }
 const folderOf = (f) => path.resolve(String(f).trim().replace(/^~(?=\/|$)/, os.homedir()));
 // connects a folder to the office: same as npm run connect (hooks and the agents shortcut)
+// disconnects a project's folder: same as npm run connect -- <id> --off (the folder and its files stay)
+const disconnectFolder = (id) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'scripts', 'connect.mjs'), id, '--off'], { cwd: ROOT, timeout: 60_000 },
+  (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).replace(/^✖\s*/, '').trim())) : resolve())));
 const connectFolder = (id, folder, room) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'scripts', 'connect.mjs'), id, folder, '--room', room], { cwd: ROOT, timeout: 60_000 },
   (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).replace(/^✖\s*/, '').trim())) : resolve())));
 
@@ -381,6 +384,16 @@ async function handleApi(req, res, pathname) {
           projects = loadProjects();
         }
         return json(res, 200, { ok: true, ...r, ...(folder ? { folder } : {}) });
+      }
+      // takes a room out of the office: its folder stays on the computer, only the hooks and the agents shortcut are removed from it
+      case '/api/org/project/remove': {
+        const id = String(b.project);
+        orgEdit.checkProjectRemovable(id);
+        if (tasks.snapshot().states.some((s) => s.project === id && (s.running || s.turn))) return json(res, 409, { error: 'Someone in this room is working. Stop the work first.' });
+        if (readLinks()[id]) await disconnectFolder(id);
+        const r = orgEdit.removeProject(id);
+        projects = loadProjects();
+        return json(res, 200, { ok: true, ...r });
       }
       case '/api/org/routing':
         orgEdit.updateRouting(String(b.project), String(b.room ?? b.project), Array.isArray(b.lines) ? b.lines : []);

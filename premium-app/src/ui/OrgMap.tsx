@@ -636,6 +636,10 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
   const [typeDir, setTypeDir] = useState(false);
   useEffect(() => { post<{ folders: string[] }>('/api/org/folders', { project: id }).then((r) => setFolders(r.folders), () => setFolders([])); }, [id]);
   const OTHER = '\u0000other';
+  const remove = () => {
+    if (confirm(`Remove the room "${node.name}" from the office?\n\nThe project folder${node.path ? ` (${node.path})` : ''} is NOT deleted: only the office's hooks and agents shortcut are taken out of it. The team and their rules are kept in projects/.removed/.`))
+      run(() => post('/api/org/project/remove', { project: id }), true);
+  };
   return (
     <div>
       <span className={label}>How the Boss routes work to this project</span>
@@ -664,7 +668,7 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
         <span className={label}>Description — when to give it work</span>
         <textarea className={`${field} h-16`} value={a.description} onChange={set('description')} />
       </div>
-      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} />
+      <Buttons busy={busy} err={err} onSave={save} onCancel={() => onDone()} extra={<button onClick={remove} className={`${btn} text-rose-300 hover:bg-rose-500/15`}>🗑 Remove from office</button>} />
     </div>
   );
 }

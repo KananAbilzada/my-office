@@ -292,6 +292,29 @@ export function addProject({ id, room }) {
   return { id, room, dir: path.relative(ROOT, projectDir(id)) };
 }
 
+/** Whether a project can be taken out of the office (it exists and is not the last one). */
+export function checkProjectRemovable(project) {
+  checkId(project, 'Project');
+  if (!fs.existsSync(projectFile(project))) fail(`No project "${project}"`);
+  if (listProjects().length <= 1) fail('The office needs at least one project');
+}
+
+/** Takes a project (room) out of the office. Its own folder on the computer is never touched (disconnect it first:
+ *  scripts/connect.mjs --off). The team and their rules move to projects/.removed/<id>-<time>/ so they can be brought
+ *  back; the room leaves office.json and the Boss's routing lines for it are dropped. */
+export function removeProject(project) {
+  checkProjectRemovable(project);
+  const room = readJson(projectFile(project)).room ?? project;
+  try { updateRouting(project, room, []); } catch {}
+  const o = readOffice();
+  o.rooms = (o.rooms ?? []).filter((r) => r !== room);
+  writeJson(OFFICE_FILE, o);
+  const bin = path.join(PROJECTS, '.removed');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.renameSync(projectDir(project), path.join(bin, `${project}-${Date.now()}`));
+  return { project, room };
+}
+
 export function listProjectsWithPeople() {
   try {
     return fs.readdirSync(PROJECTS).filter((n) => fs.existsSync(projectFile(n))).sort().map((id) => {
