@@ -631,6 +631,11 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
     if (a.name.trim()) await post('/api/org/agent/add', { project: id, ...a, teamLead: a.template === 'lead' });
   });
   const set = (k: keyof typeof a) => (e: { target: { value: string } }) => setA({ ...a, [k]: e.target.value });
+  // Work folder: picked from the folders in the project's own folder; "Other folder…" lets you type one (e.g. a folder not made yet)
+  const [folders, setFolders] = useState<string[] | null>(null);
+  const [typeDir, setTypeDir] = useState(false);
+  useEffect(() => { post<{ folders: string[] }>('/api/org/folders', { project: id }).then((r) => setFolders(r.folders), () => setFolders([])); }, [id]);
+  const OTHER = '\u0000other';
   return (
     <div>
       <span className={label}>How the Boss routes work to this project</span>
@@ -643,7 +648,18 @@ function ProjectEditor({ node, org, onDone }: { node: OrgNode; org: Org; onDone:
           <div><span className={label}>Role</span><input className={field} placeholder="iOS developer" value={a.role} onChange={set('role')} /></div>
           <div className="col-span-2"><span className={label}>Template</span>
             <select className={field} value={a.template} onChange={set('template')}>{[...org.templates].sort((x, y) => templateRank(x) - templateRank(y)).map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t] ?? t}</option>)}</select></div>
-          <div><span className={label}>Work folder</span><input className={field} placeholder="(whole project)" value={a.dir} onChange={set('dir')} /></div>
+          <div className="col-span-2"><span className={label}>Work folder</span>
+            {folders?.length && !typeDir
+              ? <select className={field} value={a.dir} onChange={(e) => (e.target.value === OTHER ? setTypeDir(true) : set('dir')(e))}>
+                  <option value="">(whole project)</option>
+                  {folders.map((f) => <option key={f} value={f}>{f}/</option>)}
+                  <option value={OTHER}>✎ Other folder…</option>
+                </select>
+              : <div className="flex gap-2">
+                  <input className={field} placeholder="(whole project)" value={a.dir} onChange={set('dir')} autoFocus={typeDir} />
+                  {typeDir && <button type="button" className="shrink-0 text-[12px] text-accent hover:underline" onClick={() => { setTypeDir(false); setA({ ...a, dir: folders?.includes(a.dir) ? a.dir : '' }); }}>List</button>}
+                </div>}
+          </div>
         </div>
         <span className={label}>Description — when to give it work</span>
         <textarea className={`${field} h-16`} value={a.description} onChange={set('description')} />

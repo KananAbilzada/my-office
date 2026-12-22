@@ -364,6 +364,8 @@ async function handleApi(req, res, pathname) {
       case '/api/org/agent/remove':
         orgEdit.removeAgent(String(b.project), String(b.agent));
         return json(res, 200, { ok: true });
+      case '/api/org/folders':
+        return json(res, 200, { folders: orgEdit.listFolders(String(b.project)) });
       case '/api/org/folder/pick':
         return json(res, 200, await pickFolder());
       // folder: "new" → workspace/<id> (a new empty folder), or an existing folder on the computer; if missing, the room is made with no folder

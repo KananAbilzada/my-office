@@ -6,7 +6,7 @@
 //   office.json                          office name, the Boss's and helper's names, design, rooms
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, MODEL_RE, PROJECTS, agentsDir, listProjects, projectFile, projectDir } from './lib.mjs';
+import { ROOT, MODEL_RE, PROJECTS, agentsDir, listProjects, projectFile, projectDir, readLinks } from './lib.mjs';
 
 export const OFFICE_FILE = path.join(ROOT, 'office.json');
 export const TEMPLATES = path.join(ROOT, 'templates', 'agents');
@@ -190,6 +190,29 @@ export function updateOfficeRules(which, sections) {
     .map((s) => ({ title: s.title == null ? null : oneLine(s.title, 80) || 'Notes', body: clean(s.body, 20000) })).filter((s) => s.title || s.body);
   if (!next.length) fail('Rules cannot be empty');
   fs.writeFileSync(file, next.map((s) => (s.title ? `## ${s.title}\n${s.body}`.trim() : s.body)).join('\n\n') + '\n');
+}
+
+/** Folders inside a project's connected folder, for the New agent form's Work folder list: two levels deep,
+ *  relative paths ("ios", "apps/web"); hidden, dependency and build folders are left out. No connected folder → []. */
+const SKIP_DIRS = new Set(['node_modules', 'Pods', 'DerivedData', 'build', 'dist', 'out', 'target', 'vendor', 'venv', '__pycache__', 'coverage', 'tmp']);
+export function listFolders(project, { depth = 2, max = 300 } = {}) {
+  checkId(project, 'Project');
+  const root = readLinks()[project];
+  if (!root) return [];
+  const out = [];
+  const walk = (rel, level) => {
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= max) return;
+      if (!e.isDirectory() || e.name.startsWith('.') || SKIP_DIRS.has(e.name) || e.name.endsWith('.xcodeproj') || e.name.endsWith('.xcworkspace')) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      out.push(r);
+      if (level < depth) walk(r, level + 1);
+    }
+  };
+  walk('', 1);
+  return out;
 }
 
 export function listTemplates() {
