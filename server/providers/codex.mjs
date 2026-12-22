@@ -3,7 +3,8 @@
 // Just as the office runs Claude Code behind Claude, here it runs OpenAI's own Codex. You sign in with your ChatGPT
 // account ("Sign in with ChatGPT"), usage counts against your plan's limits; the chat stays in the office's own window.
 //
-// - Installed only when the user asks (install()), with a pinned version: the protocol may still change.
+// - Installed only when the user asks (install()). When the office starts, a newer version is downloaded next to the old one
+//   and replaces it only after a check that it still has everything the office calls (update()): the protocol may change.
 // - Codex's own folder (.runtime/codex/home: sign-in, chats) is inside the office; ~/.codex is not touched.
 // - The computer's environment variables (API keys) are not passed on, only the usual ones (PATH, HOME...).
 // - Converts events to the Claude Agent SDK format so tasks.mjs works with both AIs using the same code.
@@ -13,8 +14,11 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { HOST, PORT, RUNTIME } from '../lib.mjs';
 import { registerTools, unregisterTools } from './officemcp.mjs';
+import { newer, parse } from './claude-engine.mjs';
 
-const VERSION = '0.177.4';
+const TESTED = '0.177.4'; // used for a first install if the latest version fails the check
+const METHODS = ['initialize', 'account/login/start', 'account/rateLimits/read', 'account/read', 'model/list', 'thread/fork',
+  'thread/read', 'thread/resume', 'thread/start', 'turn/interrupt', 'turn/start', 'turn/steer'];
 export const PREFIX = 'chatgpt/'; // model id: "chatgpt/gpt-6.3-astra"
 const BASE = path.join(RUNTIME, 'codex');
 const APP = path.join(BASE, 'app');
@@ -30,15 +34,75 @@ const installed = () => fs.existsSync(BIN);
 let installing = null;
 function install() {
   if (installed()) return Promise.resolve();
-  return (installing ??= new Promise((resolve, reject) => {
-    fs.mkdirSync(APP, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(APP, 'package.json'), '{"name":"my-office-codex","private":true}\n');
-    execFile(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', `@openai/codex@${VERSION}`, '--save-exact', '--no-audit', '--no-fund'],
-      { cwd: APP, timeout: 10 * 60_000 }, (e, _out, err) => {
-        if (e || !installed()) reject(new Error(`Codex install failed: ${String(err || e?.message || '').trim().slice(-300)}`));
+  return (installing ??= (async () => {
+    const latest = await latestVersion().catch(() => null);
+    if (latest) {
+      try { await download(NEXT, latest); if (await works(NEXT)) return replace(); } catch { /* the tested version is installed */ }
+    }
+    await download(NEXT, TESTED);
+    replace();
+  })().finally(() => { installing = null; }));
+}
+
+const NEXT = path.join(BASE, 'app.next');
+const binIn = (dir) => path.join(dir, 'node_modules', '.bin', path.basename(process.platform === 'win32' ? 'codex.cmd' : 'codex'));
+const versionIn = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', '@openai', 'codex', 'package.json'), 'utf8')).version; } catch { return null; } };
+async function latestVersion() {
+  const r = await fetch('https://registry.npmjs.org/@openai/codex/latest', { signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`npm registry: HTTP ${r.status}`);
+  const { version } = await r.json();
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error('npm registry: no release version');
+  return version;
+}
+function download(dir, version) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"my-office-codex","private":true}\n');
+  return new Promise((resolve, reject) => {
+    execFile(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', `@openai/codex@${version}`, '--save-exact', '--no-audit', '--no-fund'],
+      { cwd: dir, timeout: 10 * 60_000 }, (e, _out, err) => {
+        if (e || !fs.existsSync(binIn(dir))) reject(new Error(`Codex install failed: ${String(err || e?.message || '').trim().slice(-300)}`));
         else resolve();
       });
-  }).finally(() => { installing = null; }));
+  });
+}
+// The version describes its own protocol: every method the office calls must still be there. Runs in an empty folder, not with your sign-in
+async function works(dir) {
+  const tmp = fs.mkdtempSync(path.join(BASE, 'check-'));
+  try {
+    await new Promise((ok, no) => execFile(binIn(dir), ['app-server', 'generate-json-schema', '--out', path.join(tmp, 'schema')],
+      { env: { ...baseEnv(), CODEX_HOME: tmp }, timeout: 60_000 }, (e) => (e ? no(e) : ok())));
+    const schema = fs.readFileSync(path.join(tmp, 'schema', 'ClientRequest.json'), 'utf8');
+    return METHODS.every((m) => schema.includes(`"${m}"`));
+  } catch { return false; } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+function replace() {
+  const old = path.join(BASE, 'app.old');
+  fs.rmSync(old, { recursive: true, force: true });
+  if (fs.existsSync(APP)) fs.renameSync(APP, old);
+  try { fs.renameSync(NEXT, APP); } catch (e) { if (fs.existsSync(old)) fs.renameSync(old, APP); throw e; }
+  fs.rmSync(old, { recursive: true, force: true });
+}
+
+// Called when the office starts. Returns { from, to } if a newer version is now in use, null if there is nothing to do.
+async function update() {
+  if (process.env.MY_OFFICE_CODEX_BIN || !installed() || !(await account())) return null;
+  const from = versionIn(APP), to = await latestVersion();
+  if (!parse(from) || !newer(parse(to), parse(from))) return null;
+  const rejected = path.join(BASE, 'rejected-version'); // not downloaded again at every start
+  try { if (fs.readFileSync(rejected, 'utf8').trim() === to) return null; } catch { /* none */ }
+  if (versionIn(NEXT) !== to || !fs.existsSync(binIn(NEXT))) await download(NEXT, to);
+  if (!(await works(NEXT))) {
+    fs.writeFileSync(rejected, `${to}\n`);
+    fs.rmSync(NEXT, { recursive: true, force: true });
+    throw new Error(`${to} does not have everything the office needs, ${from} stays`);
+  }
+  // a chat is running: the downloaded version waits for the next start
+  if (live.size || starting || installing) throw new Error(`${to} is ready, it will be used after the next restart (a chat is running)`);
+  const s = server; server = null; s?.child.kill();
+  replace();
+  modelsCache = null; accountCache = null;
+  return { from, to };
 }
 
 // ---------- app-server (one process, all chats) ----------
@@ -108,10 +172,10 @@ const threadOf = (p) => p?.threadId ?? p?.thread?.id ?? p?.turn?.threadId;
 function onNotification({ method, params: p = {} }) {
   if (method === 'account/login/completed') {
     if (login && (!p.loginId || p.loginId === login.id)) Object.assign(login, { done: true, error: p.success ? null : (p.error ?? 'sign-in failed') });
-    accountCache = null;
+    accountCache = null; modelsCache = null;
     return;
   }
-  if (method === 'account/updated') { accountCache = null; return; }
+  if (method === 'account/updated') { accountCache = null; modelsCache = null; return; }
   live.get(threadOf(p))?.on(method, p);
 }
 
@@ -127,6 +191,7 @@ function onRequest(me, m) {
 }
 
 // ---------- account ----------
+let modelsCache = null; // read once per office start (and after a new sign-in)
 let accountCache = null; // { t, value }
 async function account() {
   if (!installed()) return null;
@@ -458,6 +523,7 @@ export const codex = {
 
   // ---------- connecting, account, models (panel and Map) ----------
   installed,
+  update,
   async connect() { await install(); await ensure(); return this.models(); },
   stop() { const s = server; server = null; s?.child.kill(); },
   account,
@@ -486,6 +552,7 @@ export const codex = {
   },
   async models() {
     if (!installed()) return [];
+    if (modelsCache) return modelsCache;
     const s = await ensure();
     const out = [];
     let cursor = null;
@@ -494,6 +561,8 @@ export const codex = {
       out.push(...(r.data ?? []).filter((m) => !m.hidden));
       cursor = r.nextCursor;
     } while (cursor);
-    return out.map((m) => ({ id: `${PREFIX}${m.id}`, name: m.displayName ?? m.id, images: (m.inputModalities ?? ['text', 'image']).includes('image') }));
+    const list = out.map((m) => ({ id: `${PREFIX}${m.id}`, name: m.displayName ?? m.id, images: (m.inputModalities ?? ['text', 'image']).includes('image') }));
+    if (list.length && s === server) modelsCache = list;
+    return list;
   },
 };

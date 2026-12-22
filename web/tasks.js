@@ -139,19 +139,11 @@ export function createTaskUI({ findPerson }) {
 
   // ChatGPT (server/providers/codex.mjs, "chatgpt/<model>") and Gemini (gemini.mjs, "gemini/<model>"): the list fills only after sign-in
   // Claude: the list Claude Code itself offers (server/providers/claude.mjs → models), so new models appear by themselves
-  let aiModels = [], ais = [], claudeModels = [], modelOpts = '', aiAt = 0;
-  const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; claudeModels = r.claude ?? []; aiAt = Date.now(); modelOpts = ''; if (open) renderPanel(); };
-  api('/api/ai', {}).then(setAi).catch(() => {});
+  let aiModels = [], ais = [], claudeModels = [], modelOpts = '';
+  const setAi = (r) => { ais = r.ais ?? []; aiModels = r.models ?? []; claudeModels = r.claude ?? []; modelOpts = ''; if (open) renderPanel(); };
+  const loadAi = () => api('/api/ai', {}).then(setAi).catch(() => {});
   // when the “＋ Add AI…” window closes (premium-app/src/ui/OrgMap.tsx → AccountsPanel), new models appear in the list
-  addEventListener('office:ai-changed', () => api('/api/ai', {}).then(setAi).catch(() => {}));
-  // a page left open: the lists are read again when you come back to it and every 10 minutes (not while the list is open)
-  const refreshAi = () => {
-    if (document.hidden || Date.now() - aiAt < 60_000) return;
-    aiAt = Date.now();
-    api('/api/ai', {}).then((r) => { if (document.activeElement !== modelSel) setAi(r); else aiAt = 0; }).catch(() => {});
-  };
-  addEventListener('focus', refreshAi);
-  setInterval(refreshAi, 10 * 60_000);
+  addEventListener('office:ai-changed', loadAi);
   const ADD_AI = '+ai';
   // AI of a worker with no chat yet: asked for when the panel opens
   const fresh = {};
@@ -1359,7 +1351,10 @@ export function createTaskUI({ findPerson }) {
       if ((msg.type === 'chat-reset' || msg.type === 'task-state') && msg.conv == null) msg.conv = '1';
       if (msg.type === 'chat' && msg.msg && msg.msg.conv == null) msg.msg.conv = '1';
       switch (msg.type) {
+        // an AI's engine was updated in the background after the office started
+        case 'ai-changed': loadAi(); break;
         case 'snapshot': {
+          loadAi(); // on page load, and when an open page reconnects after the office restarted
           portals = Object.fromEntries((msg.config?.projects ?? []).filter((p) => p.portal).map((p) => [p.id, p.portal]));
           const t = msg.tasks ?? {};
           for (const [k, list] of Object.entries(t.chats ?? {})) chats[k.includes('#') ? k : `${k}#1`] = list;

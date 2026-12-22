@@ -39,7 +39,7 @@ async function readModels() {
     release?.();
   }
 }
-let modelCache = { list: [], engine: null, t: 0 }, modelsPending = null;
+let modelCache = { list: [], engine: null }, modelsPending = null;
 
 export const claude = {
   id: 'claude',
@@ -47,11 +47,11 @@ export const claude = {
   // hooks: Claude sends its events itself through the project's hooks (scripts/connect.mjs)
   caps: { fast: true, rewindFiles: true, suggestions: true },
   query: ({ prompt, options }) => query({ prompt, options: { ...engineOptions(), ...withOfficeTools(options) } }),
-  // kept for 10 minutes; read again at once when Claude Code was updated
+  // read once per office start
   models() {
     const engine = claudeEngine();
     const key = `${engine.path}:${engine.version}`;
-    if (modelCache.engine === key && Date.now() - modelCache.t < 10 * 60_000) return Promise.resolve(modelCache.list);
+    if (modelCache.engine === key) return Promise.resolve(modelCache.list);
     modelsPending ??= (async () => {
       try {
         const list = await readModels().catch((e) => {
@@ -60,7 +60,7 @@ export const claude = {
           return readModels();
         });
         const now = claudeEngine();
-        modelCache = { list, engine: `${now.path}:${now.version}`, t: Date.now() };
+        modelCache = { list, engine: `${now.path}:${now.version}` };
       } finally { modelsPending = null; }
       return modelCache.list;
     })();

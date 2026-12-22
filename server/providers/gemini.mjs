@@ -5,7 +5,7 @@
 // Google allows this: running unmodified agy from another program over ACP (antigravity.google/docs/faq).
 //
 // - Installed only when the user asks (install()): from Google's own server, SHA-512 checked,
-//   placed in .runtime/gemini/bin/agy (shell files and PATH are not touched).
+//   placed in .runtime/gemini/bin/agy (shell files and PATH are not touched). When the office starts, a newer version replaces it (update()).
 // - Sign-in lives in agy itself (macOS Keychain, ~/.gemini): every program running agy on this computer sees the same account.
 // - The computer's environment variables (API keys) are not passed on, only the usual ones (PATH, HOME...).
 // - Converts events to the Claude Agent SDK format so tasks.mjs works with every AI using the same code.
@@ -16,6 +16,7 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { HOST, PORT, RUNTIME } from '../lib.mjs';
 import { registerTools, unregisterTools } from './officemcp.mjs';
+import { newer, parse } from './claude-engine.mjs';
 
 export const PREFIX = 'gemini/'; // model id: "gemini/gemini-4-neon"
 const BASE = path.join(RUNTIME, 'gemini');
@@ -40,27 +41,46 @@ function platform() {
 }
 function install() {
   if (installed()) return Promise.resolve();
-  return (installing ??= (async () => {
-    const manifest = await (await fetch(`${MANIFESTS}/${platform()}.json`)).json();
-    if (!manifest?.url || !manifest?.sha512) throw new Error('Could not read the Antigravity CLI release info');
-    const res = await fetch(manifest.url);
-    if (!res.ok) throw new Error(`Antigravity CLI download failed (HTTP ${res.status})`);
-    const data = Buffer.from(await res.arrayBuffer());
-    if (crypto.createHash('sha512').update(data).digest('hex') !== manifest.sha512) throw new Error('The downloaded file\'s SHA-512 does not match: install stopped');
-    const dl = path.join(BASE, 'download');
-    fs.mkdirSync(dl, { recursive: true, mode: 0o700 });
-    fs.mkdirSync(path.dirname(BIN), { recursive: true, mode: 0o700 });
-    try {
-      let file = path.join(dl, 'agy');
-      if (/\.tar\.gz(\?|$)/.test(manifest.url)) {
-        fs.writeFileSync(path.join(dl, 'agy.tar.gz'), data);
-        await new Promise((ok, no) => execFile('tar', ['-xzf', path.join(dl, 'agy.tar.gz'), '-C', dl, 'antigravity'], (e) => (e ? no(e) : ok())));
-        file = path.join(dl, 'antigravity');
-      } else fs.writeFileSync(file, data);
-      fs.renameSync(file, BIN);
-      fs.chmodSync(BIN, 0o755);
-    } finally { fs.rmSync(dl, { recursive: true, force: true }); }
-  })().finally(() => { installing = null; }));
+  return (installing ??= release().then(download).finally(() => { installing = null; }));
+}
+async function release() {
+  const manifest = await (await fetch(`${MANIFESTS}/${platform()}.json`, { signal: AbortSignal.timeout(15_000) })).json();
+  if (!manifest?.url || !manifest?.sha512) throw new Error('Could not read the Antigravity CLI release info');
+  return manifest;
+}
+async function download(manifest) {
+  const res = await fetch(manifest.url);
+  if (!res.ok) throw new Error(`Antigravity CLI download failed (HTTP ${res.status})`);
+  const data = Buffer.from(await res.arrayBuffer());
+  if (crypto.createHash('sha512').update(data).digest('hex') !== manifest.sha512) throw new Error('The downloaded file\'s SHA-512 does not match: install stopped');
+  const dl = path.join(BASE, 'download');
+  fs.mkdirSync(dl, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.dirname(BIN), { recursive: true, mode: 0o700 });
+  try {
+    let file = path.join(dl, 'agy');
+    if (/\.tar\.gz(\?|$)/.test(manifest.url)) {
+      fs.writeFileSync(path.join(dl, 'agy.tar.gz'), data);
+      await new Promise((ok, no) => execFile('tar', ['-xzf', path.join(dl, 'agy.tar.gz'), '-C', dl, 'antigravity'], (e) => (e ? no(e) : ok())));
+      file = path.join(dl, 'antigravity');
+    } else fs.writeFileSync(file, data);
+    fs.chmodSync(file, 0o755);
+    // the new file must run before it replaces the old one
+    await new Promise((ok, no) => execFile(file, ['--version'], { env: baseEnv(), timeout: 30_000 }, (e) => (e ? no(new Error('The downloaded Antigravity CLI does not run')) : ok())));
+    fs.renameSync(file, BIN);
+  } finally { fs.rmSync(dl, { recursive: true, force: true }); }
+}
+
+// Called when the office starts. Returns { from, to } if a newer version is now in use, null if there is nothing to do.
+// A running chat keeps the old program until it is over: the file is replaced, not the process.
+async function update() {
+  if (process.env.MY_OFFICE_AGY_BIN || !installed() || !(await account())) return null;
+  const manifest = await release();
+  const from = parse((await run(['--version'])).out), to = parse(manifest.version);
+  if (!from || !to || !newer(to, from)) return null;
+  await (installing ??= download(manifest).finally(() => { installing = null; }));
+  modelsCache = null; accountCache = null;
+  if (!live.size && !starting) { const s = server; server = null; s?.child.kill(); }
+  return { from: from.join('.'), to: to.join('.') };
 }
 
 // ---------- agy acp (one process, all chats) ----------
@@ -166,17 +186,17 @@ async function startLogin() {
   };
   child.stdout.on('data', read);
   child.stderr.on('data', read);
-  child.on('exit', (code) => { Object.assign(me, { done: true, error: code === 0 ? null : 'sign-in failed or timed out' }); accountCache = null; });
+  child.on('exit', (code) => { Object.assign(me, { done: true, error: code === 0 ? null : 'sign-in failed or timed out' }); accountCache = null; modelsCache = null; });
   for (let i = 0; i < 20 && !me.url && !me.done; i++) await new Promise((r) => setTimeout(r, 250));
   return { opened: true, url: me.url };
 }
 
 // ---------- models ----------
 // agy lists each model separately per thinking level (gemini-4-neon-high...): the list shows the base model, the level comes from the office's "effort"
-let modelsCache = null; // { t, list }
+let modelsCache = null; // read once per office start (and after a new sign-in)
 async function models() {
   if (!installed()) return [];
-  if (modelsCache && Date.now() - modelsCache.t < 10 * 60_000) return modelsCache.list;
+  if (modelsCache) return modelsCache;
   const r = await run(['models'], 60_000);
   if (r.code !== 0) return [];
   const seen = new Map();
@@ -187,7 +207,7 @@ async function models() {
     if (!seen.has(base)) seen.set(base, name.replace(/\s*\([^)]*\)\s*$/, ''));
   }
   const list = [...seen].map(([id, name]) => ({ id: `${PREFIX}${id}`, name, images: true }));
-  modelsCache = { t: Date.now(), list };
+  if (list.length) modelsCache = list;
   return list;
 }
 
@@ -487,6 +507,7 @@ export const gemini = {
 
   // ---------- connecting, account, models (panel and Map) ----------
   installed,
+  update,
   async connect() { await install(); return models(); },
   stop() { const s = server; server = null; s?.child.kill(); login?.child?.kill(); },
   account,

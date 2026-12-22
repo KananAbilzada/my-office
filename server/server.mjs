@@ -18,7 +18,7 @@ import { execFile } from 'node:child_process';
 import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles, readLinks } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
-import { PROVIDERS, providerOf, OTHER_AIS, otherAi, usageOf } from './providers/index.mjs';
+import { PROVIDERS, providerOf, OTHER_AIS, otherAi, usageOf, updateEngines } from './providers/index.mjs';
 import { officeMcp } from './providers/officemcp.mjs';
 import { accounts, openLogin } from './providers/accounts.mjs';
 import { createHistory } from './history.mjs';
@@ -676,5 +676,7 @@ server.on('error', (e) => {
 server.listen(PORT, HOST, () => {
   console.log(`✓ The office is open: http://${HOST}:${PORT}`);
   for (const p of projects) console.log(p.error ? `  ⚠ ${p.error}` : `  • ${p.room ?? p.id}  (${p.id})  →  ${p.path}`);
+  PROVIDERS.claude.models(); // read now, so the first page gets the list at once
+  updateEngines(() => broadcast({ type: 'ai-changed' }));
   if (!projects.length) console.log('  No projects yet. To connect one: npm run connect -- <name> /path/to/project --room "Room name"');
 });

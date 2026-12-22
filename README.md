@@ -78,6 +78,18 @@ Know before you use ChatGPT or Gemini:
 - A message sent while a Gemini agent is answering waits until the answer ends (ChatGPT reads it at once).
 - OpenAI and Google allow these sign-ins for your own use, not for a hosted service you offer to others or a shared account.
 
+### New models and versions
+
+Model lists are not written in the office's code: each AI's own engine reports them. The office reads the lists and updates the engines **when it starts**, so after a new model or version comes out, restart the office (`npm run service:restart`, or stop it and `npm start`). An open page gets the new list by itself. No tokens are spent.
+
+| AI | At every start |
+|---|---|
+| Claude | uses the newest Claude Code on this computer: the office's own copy (updated by `npm run update`), `claude` in your terminal, or the Claude desktop app's copy (macOS). It does not download one |
+| ChatGPT | if you are signed in and OpenAI has released a newer Codex, downloads it in the background (about 370 MB) |
+| Gemini | if you are signed in and Google has released a newer `agy`, downloads it in the background (about 110 MB) |
+
+The office opens at once and works with the old version until the new one is ready. If a new version does not pass the check, the old one stays. If a ChatGPT chat is running at that moment, the new version is used from the next restart. The result is in the server's log (`.runtime/server.log` for the background service).
+
 ### AI accounts
 
 🕸 Map → **You** → edit → **AI accounts** shows which account each AI uses in the office, and has a button to sign in or switch. Claude signs in in Terminal, ChatGPT and Gemini in the browser: you type the password and codes yourself.

@@ -2,6 +2,7 @@
 // so new models (e.g. Opus 5.6) would be missing until then. The newest Claude Code on this computer is used instead:
 //   the SDK's own copy · `claude` in the terminal · the copy the Claude desktop app keeps up to date (macOS)
 // None of them is required: with nothing newer installed, the SDK's own copy is used.
+// Chosen once, when the office starts: a newer Claude Code is picked up at the next restart.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,8 +10,8 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 
 const VERSION = /(\d+)\.(\d+)\.(\d+)/;
-const parse = (s) => VERSION.exec(String(s ?? ''))?.slice(1, 4).map(Number) ?? null;
-const newer = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+export const parse = (s) => VERSION.exec(String(s ?? ''))?.slice(1, 4).map(Number) ?? null;
+export const newer = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
 const ls = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 
 function bundledVersion() {
@@ -53,11 +54,11 @@ function installed() {
 }
 
 const bad = new Set(); // copies that failed to answer: not used again until the server restarts
-let found = null, foundAt = 0;
+let found = null;
 
 /** { path, version }: path is null for the SDK's own copy */
 export function claudeEngine() {
-  if (found && Date.now() - foundAt < 60_000 && (!found.path || fs.existsSync(found.path))) return found;
+  if (found && (!found.path || fs.existsSync(found.path))) return found; // looked for again only if that copy was deleted
   const own = bundledVersion();
   let best = { path: null, version: own };
   for (const file of own ? installed() : []) {
@@ -67,7 +68,6 @@ export function claudeEngine() {
     if (v && v[0] === own[0] && newer(v, best.version)) best = { path: file, version: v };
   }
   found = { path: best.path, version: best.version?.join('.') ?? '' };
-  foundAt = Date.now();
   return found;
 }
 

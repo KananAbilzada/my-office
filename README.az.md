@@ -78,6 +78,18 @@ ChatGPT və Gemini-dən əvvəl bilin:
 - Gemini cavab yazarkən göndərdiyiniz mesaj cavab bitəndən sonra gedir (ChatGPT onu dərhal oxuyur).
 - OpenAI və Google bu girişlərə öz istifadəniz üçün icazə verir, başqalarına təklif etdiyiniz xidmət və ya ortaq hesab üçün yox.
 
+### Yeni modellər və versiyalar
+
+Model siyahısı ofisin kodunda yazılmayıb: onu hər AI-ın öz mühərriki verir. Ofis siyahıları **işə düşəndə** oxuyur və mühərrikləri də onda yeniləyir. Yəni yeni model və ya versiya çıxanda ofisi yenidən başladın (`npm run service:restart`, və ya dayandırıb `npm start`). Açıq səhifə yeni siyahını özü alır. Token getmir.
+
+| AI | Hər işə düşəndə |
+|---|---|
+| Claude | kompüterdəki ən yeni Claude Code ilə işləyir: ofisin öz nüsxəsi (`npm run update` yeniləyir), terminaldakı `claude`, ya da Claude tətbiqinin nüsxəsi (macOS). Özü heç nə yükləmir |
+| ChatGPT | daxil olmusunuzsa və OpenAI yeni Codex çıxarıbsa, arxa planda yükləyir (təxminən 370 MB) |
+| Gemini | daxil olmusunuzsa və Google yeni `agy` çıxarıbsa, arxa planda yükləyir (təxminən 110 MB) |
+
+Ofis dərhal açılır və yenisi hazır olana qədər köhnə versiya ilə işləyir. Yeni versiya yoxlamadan keçməsə, köhnəsi qalır. Həmin an ChatGPT söhbəti gedirsə, yeni versiya növbəti restartdan sonra işləyir. Nəticə serverin loqunda yazılır (arxa plan xidməti üçün `.runtime/server.log`).
+
 ### AI hesabları
 
 🕸 Map → **You** → **Edit** → **AI accounts**: ofisdə hər AI hansı hesabla işləyir, yanında giriş və ya hesabı dəyişmək düyməsi. Claude-a giriş Terminal-da, ChatGPT və Gemini-yə brauzerdə olur: parolu və kodları özünüz yazırsınız.

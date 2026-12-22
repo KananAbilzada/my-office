@@ -28,6 +28,19 @@ export const OTHER_AIS = [
   { id: 'chatgpt', name: 'ChatGPT', provider: codex, engine: "OpenAI's official Codex app", size: 'about 370 MB', signIn: 'Sign in to ChatGPT', connect: '＋ Add ChatGPT…' },
   { id: 'gemini', name: 'Gemini', provider: gemini, engine: "Google's official Antigravity CLI", size: 'about 110 MB', signIn: 'Sign in to Gemini', connect: '＋ Add Gemini…' },
 ];
+
+// When the office starts: ChatGPT's and Gemini's engines are updated in the background (only if you are signed in), so their
+// models are current too. Claude's engine is chosen at start as well (claude-engine.mjs). The office does not wait for this.
+export async function updateEngines(onUpdated) {
+  await Promise.all(OTHER_AIS.map(async (a) => {
+    try {
+      const r = await a.provider.update();
+      if (!r) return;
+      console.log(`✓ ${a.name} engine updated: ${r.from} → ${r.to}`);
+      onUpdated();
+    } catch (e) { console.log(`  ⚠ ${a.name} engine not updated: ${e.message}`); }
+  }));
+}
 export const otherAi = (id) => OTHER_AIS.find((a) => a.id === id) ?? null;
 
 // Plan usage of the chat's AI (the chat panel's usage button): { ai, plan, windows: [{ label, used %, resetsAt }], note }.
