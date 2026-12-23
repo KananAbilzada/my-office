@@ -1,9 +1,12 @@
 // After a `git pull` the office restarts by itself, so the new version is used without any command.
 // It waits until no chat is working. Only in a git clone; only when engine files changed (a README change does nothing).
+// The Update button on the page does that `git pull` (installUpdate). It looks for a new version when a page opens or
+// the office starts, never on a timer.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { ROOT } from './lib.mjs';
+import { restoreLocks } from './prepare.mjs';
 
 const GIT = path.join(ROOT, '.git');
 const ENGINE = /^(server|web|premium-app|designs\/demo)\/|^package(-lock)?\.json$/;
@@ -14,6 +17,45 @@ function head() {
   if (!h.startsWith('ref: ')) return h;
   const ref = h.slice(5);
   return read(ref) || (read('packed-refs').split('\n').find((l) => l.endsWith(` ${ref}`)) ?? '').split(' ')[0];
+}
+
+// never waits for a password or a key: without access there is simply no update
+const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', LC_ALL: 'C' };
+const git = (...args) => new Promise((resolve, reject) => execFile('git', args, { cwd: ROOT, encoding: 'utf8', timeout: 120_000, maxBuffer: 1e8, env: ENV },
+  (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out.trimEnd()))));
+const isClone = () => fs.existsSync(GIT);
+
+let checking = null, pulled = false;
+/** Is there a newer version on GitHub? → { available, pending, news }. pending: pulled, the restart is still to come. */
+export function checkUpdate() {
+  return (checking ??= (async () => {
+    const none = { available: false, pending: pulled, news: [] };
+    if (!isClone() || pulled) return none;
+    try {
+      await git('rev-parse', '@{u}'); // a branch without an upstream has nothing to update from
+      await git('fetch', '--quiet').catch(() => {}); // offline: what the last look found still counts
+      if (!(await git('diff', '--name-only', 'HEAD...@{u}')).split('\n').some((f) => ENGINE.test(f))) return none;
+      const news = (await git('log', '--no-merges', '--format=%s', '-n', '8', 'HEAD..@{u}')).split('\n').filter(Boolean);
+      return { available: true, pending: false, news };
+    } catch { return none; }
+  })().finally(() => { checking = null; }));
+}
+
+let installing = null;
+/** The Update button: the same as `git pull`. The watcher below then restarts the office. */
+export function installUpdate() {
+  return (installing ??= (async () => {
+    if (!isClone()) throw new Error('This office was not cloned with git, so it cannot update itself.');
+    await checking; // two git commands at once would block each other
+    restoreLocks(); // a package-lock.json that only npm touched
+    try { await git('pull', '--ff-only', '--quiet'); } catch (e) {
+      const files = (/overwritten by merge:\n((?:\t.*\n?)+)/.exec(e.message)?.[1] ?? '').split('\n').map((f) => f.trim()).filter(Boolean);
+      if (files.length) throw new Error(`Not updated: these office files were changed on this computer: ${files.join(', ')}`);
+      if (/not possible to fast-forward|diverging/i.test(e.message)) throw new Error('Not updated: this copy of the office has its own commits. Merge them with git.');
+      if (/could not resolve host|unable to access|could not read from remote|timed out/i.test(e.message)) throw new Error('GitHub could not be reached. Check the internet and try again.');
+      throw new Error(`Not updated: ${e.message.split('\n').filter(Boolean).pop() ?? 'git failed'}`);
+    }
+  })().finally(() => { installing = null; }));
 }
 
 export function watchForUpdates({ busy, restart }) {
@@ -27,6 +69,7 @@ export function watchForUpdates({ busy, restart }) {
     let files;
     try { files = execFileSync('git', ['diff', '--name-only', running, now], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'); } catch { files = ['server/']; }
     if (!files.some((f) => ENGINE.test(f))) { running = now; return; }
+    pulled = true;
     if (!told) console.log(`↻ New version (${now.slice(0, 7)}): the office restarts ${busy() ? 'when the chats that are working now finish' : 'now'}`);
     told = true;
     if (!busy()) restart();

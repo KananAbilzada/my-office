@@ -26,7 +26,7 @@ import { readAgentLog, toolUseIdOf, forkAgentTranscript, readSessionChat, copySe
 import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, officeAgentModel, agentEffort, agentLimitFallback, officeAgentLimitFallback } from './office.mjs';
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
-import { watchForUpdates } from './selfupdate.mjs';
+import { watchForUpdates, checkUpdate, installUpdate } from './selfupdate.mjs';
 import { servePortal, applyFeedback } from './portal.mjs';
 
 const TOKEN = Buffer.from(ensureToken());
@@ -138,6 +138,7 @@ function quit(code) {
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => quit(0));
 // server.mjs started this process: exit code 75 asks it for a fresh start; if it is gone, this process ends too
 const canRestart = !!process.send;
+const STARTED = Date.now(); // the page sees by this that the office has restarted
 if (canRestart) process.on('disconnect', () => quit(0));
 // helpers running in the background died when the office closed: so they do not stay stuck as "Working" in the history
 for (const h of tasks.interruptedAtStart) {
@@ -337,13 +338,20 @@ async function handleApi(req, res, pathname) {
         return json(res, tasks.answer(b.id, b) ? 200 : 404, { ok: true });
       // Settings → Restart server: can this server restart itself, and how many chats are working now
       case '/api/service':
-        return json(res, 200, { service: canRestart, busy: busyChats() });
+        return json(res, 200, { service: canRestart, busy: busyChats(), started: STARTED });
       case '/api/service/restart': {
         if (!canRestart) return json(res, 400, { error: 'Started without server/server.mjs: restart it there.' });
         json(res, 200, { ok: true });
         setTimeout(() => quit(75), 300); // the reply above goes out first
         return;
       }
+      // the Update button: is there a new version on GitHub, and `git pull` it (the office then restarts by itself)
+      case '/api/update':
+        return json(res, 200, canRestart ? await checkUpdate() : { available: false, pending: false, news: [] });
+      case '/api/update/install':
+        if (!canRestart) return json(res, 400, { error: 'Started without server/server.mjs: update it there.' });
+        await installUpdate();
+        return json(res, 200, { ok: true });
       case '/api/stop':
         await tasks.stop(b.project, b.agent, convId(b.conv));
         return json(res, 200, { ok: true });

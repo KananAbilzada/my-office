@@ -143,17 +143,21 @@ Several offices on one computer are fine: each folder gets its own service name,
 
 ## Updating
 
+When there is a new version, the office shows a green **⬆ Update** button at the top right. Click it: that is all, no terminal needed. Hover over it to see what is new. The office looks for a new version when it starts and when you open or reload the page, never on a timer.
+
+The same from a terminal:
+
 ```bash
 git pull
 ```
 
-That is all. The office notices the new version, waits until no chat is working, installs and builds only what changed, and restarts by itself; open pages reload. If the office was closed, the same happens at the next `npm start`. `npm run update` is the same pull with a few checks first.
+Both ways the office notices the new version, waits until no chat is working, installs and builds only what changed, and restarts by itself; open pages reload. If the office was closed, the same happens at the next `npm start`. `npm run update` is the same pull with a few checks first.
 
-> Installed before 23 December 2026? Restart the office once after this pull. From then on it does this by itself.
+> Installed before 23 December 2026? Your office has no button yet: run `git pull` once and restart the office. From then on the button does it.
 
 Your office (agents, rooms, rules, limits, names, design) is not in git, so it is never overwritten and never conflicts. If an update improves the default rules in `defaults/`, your own copy stays as it is; the update tells you, and `diff defaults/office/rehber.md office/rehber.md` shows the difference.
 
-Only if you edited **engine** files by hand can the pull stop (`npm run update` lists them; nothing is changed). Send those edits as a pull request, or `git stash` them.
+Only if you edited **engine** files by hand can the update stop (the button and `npm run update` list them; nothing is changed). Send those edits as a pull request, or `git stash` them.
 
 ## Security
 

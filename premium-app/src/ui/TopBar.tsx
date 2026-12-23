@@ -1,5 +1,5 @@
 import { office, personOf, LEAD } from '../myoffice/config';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useOffice, type CameraPreset } from '../store/useOffice';
 import { SHOTS } from '../scene/shots';
@@ -84,6 +84,86 @@ function RestartServer() {
         </div>
       )}
       {state === 'error' && <button onClick={() => setState('idle')} className="mt-1.5 w-full text-left text-[11.5px] text-red-300" title="Close">✖ {error}</button>}
+    </div>
+  );
+}
+
+/** Shown only when GitHub has a newer version. One click: `git pull`, then the office installs what changed and restarts by itself.
+ *  Looks when the page opens and when the office has restarted, never on a timer. Working chats are not cut off: the restart waits for them. */
+function UpdateOffice() {
+  const live = useOffice((s) => s.liveStatus === 'open');
+  const [state, setState] = useState<'none' | 'available' | 'pulling' | 'waiting' | 'restarting' | 'error'>('none');
+  const [news, setNews] = useState<string[]>([]);
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState('');
+  const working = useRef(false); // an update is running on this page
+
+  // the new version is here: follow the restart, then load the new page
+  const follow = async (started?: number) => {
+    working.current = true;
+    setState('waiting');
+    for (let down = 0; ;) {
+      const s = await post('/api/service').catch(() => null);
+      if (s) {
+        down = 0;
+        started ??= s.started;
+        if (s.started !== started) return void location.reload();
+        setBusy(s.busy);
+        setState('waiting');
+      } else {
+        down ||= Date.now();
+        setState('restarting');
+        if (Date.now() - down > 600_000) { working.current = false; setError('The office did not come back within 10 minutes. Start it again where you started it.'); return setState('error'); }
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
+
+  useEffect(() => {
+    if (!live || working.current) return;
+    post('/api/update').then((u) => {
+      if (working.current) return;
+      if (u.pending) return void follow();
+      setNews(u.news);
+      setState(u.available ? 'available' : 'none');
+    }, () => {});
+  }, [live]);
+
+  const install = async () => {
+    if (working.current) return;
+    working.current = true;
+    setState('pulling');
+    try {
+      const { started } = await post('/api/service');
+      await post('/api/update/install');
+      await follow(started);
+    } catch (e) { working.current = false; setError((e as Error).message); setState('error'); }
+  };
+
+  if (state === 'none') return null;
+  const label = { available: 'Update', pulling: 'Downloading…', waiting: busy ? 'Waiting…' : 'Updating…', restarting: 'Installing…', error: 'Update' }[state];
+  const running = state !== 'available' && state !== 'error';
+  return (
+    <div className="group relative">
+      <button onClick={install} disabled={running}
+        className={`panel flex h-[38px] items-center gap-1.5 px-3 text-[13px] font-semibold text-emerald-300 ${running ? '' : 'hover:bg-white/8'}`}>
+        {running ? <RestartIcon spin /> : <span aria-hidden="true">⬆</span>} {label}
+      </button>
+      <div role="status" className={`panel absolute right-0 top-11 z-50 w-72 p-3 text-[12px] transition-opacity ${running || state === 'error' ? '' : 'pointer-events-none opacity-0 group-hover:opacity-100'}`}>
+        {state === 'available' && (
+          <>
+            <div className="mb-1 font-semibold">A new version is ready</div>
+            <ul className="mb-1.5 list-disc pl-4 text-muted">{news.map((n, i) => <li key={i}>{n}</li>)}</ul>
+            <div className="text-muted">Click to install it. Your agents, projects and chats stay as they are.</div>
+          </>
+        )}
+        {state === 'pulling' && 'Getting the new version…'}
+        {state === 'waiting' && (busy
+          ? `The new version is here. The office restarts when ${busy === 1 ? 'the chat that is working now finishes' : `the ${busy} chats that are working now finish`}.`
+          : 'The new version is here. The office restarts in a few seconds.')}
+        {state === 'restarting' && 'Installing the new version. This can take a few minutes; the page then opens by itself.'}
+        {state === 'error' && <span className="text-red-300">✖ {error}</span>}
+      </div>
     </div>
   );
 }
@@ -208,6 +288,7 @@ export function TopBar() {
 
       <div className="ml-auto flex items-center gap-2">
         {s.mode === 'overview' && <Shots />}
+        <UpdateOffice />
         <OrgMapButton />
         <Settings />
       </div>

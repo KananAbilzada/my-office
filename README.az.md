@@ -98,17 +98,21 @@ Ofisin girişi Claude app-dən və Chrome extension-dan ayrıdır. Claude in Chr
 
 ## Yeniləmək
 
+Yeni versiya çıxanda ofisin yuxarı sağ küncündə yaşıl **⬆ Update** düyməsi görünür. Klikləyin, vəssalam: terminal lazım deyil. Üzərinə gətirəndə nəyin yeni olduğu yazılır. Ofis yeni versiyanı başlayanda və səhifəni açanda (və ya yeniləyəndə) yoxlayır, taymerlə yox.
+
+Eyni şey terminaldan:
+
 ```bash
 git pull
 ```
 
-Bu qədər. Ofis yeni versiyanı özü görür, işləyən söhbətlərin bitməsini gözləyir, yalnız dəyişən hissəni quraşdırıb qurur və özü yenidən başlayır; açıq səhifələr də yenilənir. Ofis bağlı idisə, eyni iş növbəti `npm start`-da olur. `npm run update` həmin pull-dur, sadəcə əvvəlcə yoxlama edir.
+Hər iki halda ofis yeni versiyanı özü görür, işləyən söhbətlərin bitməsini gözləyir, yalnız dəyişən hissəni quraşdırıb qurur və özü yenidən başlayır; açıq səhifələr də yenilənir. Ofis bağlı idisə, eyni iş növbəti `npm start`-da olur. `npm run update` həmin pull-dur, sadəcə əvvəlcə yoxlama edir.
 
-> 23 dekabr 2026-dan əvvəl quraşdırmısınız? Bu pull-dan sonra ofisi bir dəfə yenidən başladın. Bundan sonra hər şeyi özü edir.
+> 23 dekabr 2026-dan əvvəl quraşdırmısınız? Ofisinizdə düymə hələ yoxdur: bir dəfə `git pull` edin və ofisi yenidən başladın. Bundan sonra düymə kifayətdir.
 
 Sizin ofisiniz (`office.json`, `office/`, `projects/`, `workspace/`, öz dizaynlarınız, `.runtime/`) git-də **yoxdur**: update onu heç vaxt üzərinə yazmır və toqquşma (conflict) olmur. Hər kəsin ofisi tam fərqli ola bilər: başqa otaqlar, agentlər, qaydalar. İlk açılışda bu fayllar `defaults/`-dan köçürülür, sonra sizindir.
 
-Yalnız mühərrik (engine) fayllarını əl ilə dəyişmisinizsə, pull dayana bilər (`npm run update` onları göstərir, heç nə dəyişmir). Onları PR kimi göndərin və ya `git stash` edin.
+Yalnız mühərrik (engine) fayllarını əl ilə dəyişmisinizsə, yeniləmə dayana bilər (düymə və `npm run update` onları göstərir, heç nə dəyişmir). Onları PR kimi göndərin və ya `git stash` edin.
 
 ## Töhfə
 
