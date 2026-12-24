@@ -98,6 +98,12 @@ Every step you take re-reads this whole chat, so everything you put in it is pai
 - Image-heavy or long browsing work (comparing product photos, checking many listings or videos, scrolling feeds, scraping many pages): give it to a sub-agent (Agent tool) with a clear brief, and have it return a short text result (findings, links, file paths). Its screenshots and images stay in its own context, not here.
 - Do not Read many image files into this chat; look at them in a sub-agent, or describe/compare them with a script.
 - Large command or file output: filter it in the command or a script and print only what you need.`;
+// Project workers' instructions also carry this: which language to write in. It is in the system prompt (not only in the
+// agent's own file) so it still holds after a chat is compacted or after a long run of teammate replies.
+const LANGUAGE_RULES = `# Language (office rule)
+- When the user writes to you, answer in the language of that message: an Azerbaijani message gets an Azerbaijani answer, an English one an English answer. Look at their latest message each time; a compacted chat or a run of teammate replies before it does not change this. The final result of a task the user gave you is an answer to them too.
+- Everything between workers is in English: ask_teammate requests, your replies to a teammate, sub-agent briefs.
+- A message that says it is from a teammate (for example "💬 Reply from ...") is not from the user and does not set the language.`;
 const MODES = new Set(['default', 'acceptEdits', 'auto', 'plan']);
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
 // A worker can have several chats (like in Claude): each has its own Claude session and
@@ -511,12 +517,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         promptSuggestions: true,
         // the office's own chats (Boss) are not a project agent: sessionOptions gives the instructions
         // Project workers: Claude Code's full instructions, with the agent's own file at the end (see agentPrompt)
-        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [CONTEXT_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
+        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [CONTEXT_RULES, LANGUAGE_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // for non-Claude providers: the worker's instructions, name and office events (in Claude, systemPrompt and hooks do this)
         ...(provider.id !== 'claude' ? {
-          instructions: [identityOf(project, c.agent), project.office ? '' : CONTEXT_RULES, role.body].filter(Boolean).join('\n\n'),
+          instructions: [identityOf(project, c.agent), ...(project.office ? [] : [CONTEXT_RULES, LANGUAGE_RULES]), role.body].filter(Boolean).join('\n\n'),
           agentName: `${project.id}-${c.agent}`,
           ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
         } : {}),
