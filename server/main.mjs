@@ -312,6 +312,10 @@ const json = (res, code, data) => res.writeHead(code, { 'content-type': 'applica
 
 // which build of the page is served: an open page reloads itself when it changes
 const pageBuild = () => { try { return fs.statSync(path.join(PREMIUM_DIR, 'index.html')).mtimeMs; } catch { return 0; } };
+// goes with every message the user writes to a project worker (not shown in the chat): the language rule in the system prompt
+// alone is forgotten after a few English files. A slash command goes as it is.
+const LANGUAGE_NOTE = '(Office note, not written by the user: write everything you say to the user about this message, short progress notes included, in the language the user wrote it in. Files and messages to teammates stay in English.)';
+const withLanguageNote = (text) => (text.startsWith('/') ? text : `${text}\n\n${LANGUAGE_NOTE}`);
 const busyChats = () => tasks.snapshot().states.filter((s) => s.running).length;
 
 async function handleApi(req, res, pathname) {
@@ -328,7 +332,7 @@ async function handleApi(req, res, pathname) {
         const agent = checkAgent(b.project, b.agent);
         const up = saveUploads(b.project, files);
         const withFiles = [prompt, up.note].filter(Boolean).join('\n\n');
-        const sent = withFiles;
+        const sent = b.project === OFFICE_ID ? withFiles : withLanguageNote(withFiles);
         const display = [prompt, up.names && `📎 ${up.names}`].filter(Boolean).join('\n\n');
         return json(res, 200, { ok: true, ...tasks.start(b.project, agent, sent, b.mode, [...images, ...up.docs], convId(b.conv), display) });
       }
