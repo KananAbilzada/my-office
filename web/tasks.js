@@ -158,9 +158,13 @@ export function createTaskUI({ findPerson }) {
 
   // ---------- panel ----------
   // ---------- chats ----------
+  // tab order: chats that are working now come first (newest first, so they don't swap places on every message),
+  // then the rest by last activity
   const convsOf = (project, agent) => Object.values(states)
     .filter((s) => s.project === project && s.agent === (agent || 'main'))
-    .sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
+    .sort((a, b) => !!b.running - !!a.running
+      || (a.running ? 0 : (b.t ?? b.created ?? 0) - (a.t ?? a.created ?? 0))
+      || (b.created ?? 0) - (a.created ?? 0));
   const lastSeen = {}; // "project:agent" → last viewed chat
   function pickConv(project, agent) {
     const list = convsOf(project, agent);
@@ -692,8 +696,10 @@ export function createTaskUI({ findPerson }) {
   const STEER = { pending: '⏳ sent · will read it on the next step', seen: '✓ read', cancelled: '✕ not read · stopped' };
 
   // chat list (like in Claude): each chat is its own tab, ● next to running ones
+  let tabsOf = null, tabsOn = null; // whose tabs are shown, and which one was selected
   function renderConvs(project, agent, conv) {
     const list = convsOf(project, agent);
+    const scrolled = ui.convs.scrollLeft;
     ui.convs.hidden = !list.length || (list.length === 1 && list[0].conv === conv);
     ui.convs.replaceChildren(...list.map((s) => {
       const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${s.running ? ' running' : ''}`);
@@ -718,7 +724,13 @@ export function createTaskUI({ findPerson }) {
       b.onclick = () => showConv(s.conv);
       return b;
     }));
-    ui.convs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // another worker's panel: from the start of the row, where the working chats are. Another chat picked: show its tab.
+    // Otherwise the row stays where you scrolled it.
+    const who = keyOf(project, agent);
+    ui.convs.scrollLeft = who === tabsOf ? scrolled : 0;
+    if (who === tabsOf && conv !== tabsOn) ui.convs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    tabsOf = who;
+    tabsOn = conv;
   }
 
   // ---------- changed files (like in Claude) ----------
