@@ -88,14 +88,19 @@ function RestartServer() {
   );
 }
 
-/** Shown only when GitHub has a newer version. One click: `git pull`, then the office installs what changed and restarts by itself.
- *  Looks when the page opens and when the office has restarted, never on a timer. Working chats are not cut off: the restart waits for them. */
-function UpdateOffice() {
+type Version = { clone: boolean; version?: string | null; offline?: boolean; label: string | null };
+
+/** The office's version, for the Update button and Settings → Version. An update is `git pull`; then the office installs what
+ *  changed and restarts by itself. It looks for one when the page opens, when the office has restarted and on ↻ in Settings,
+ *  never on a timer. Working chats are not cut off: the restart waits for them. */
+function useUpdate() {
   const live = useOffice((s) => s.liveStatus === 'open');
   const [state, setState] = useState<'none' | 'available' | 'pulling' | 'waiting' | 'restarting' | 'error'>('none');
   const [news, setNews] = useState<string[]>([]);
   const [busy, setBusy] = useState(0);
   const [error, setError] = useState('');
+  const [version, setVersion] = useState<Version | null>(null);
+  const [checking, setChecking] = useState(false);
   const working = useRef(false); // an update is running on this page
 
   // the new version is here: follow the restart, then load the new page
@@ -119,15 +124,19 @@ function UpdateOffice() {
     }
   };
 
-  useEffect(() => {
-    if (!live || working.current) return;
-    post('/api/update').then((u) => {
+  const check = async () => {
+    if (working.current) return;
+    setChecking(true);
+    try {
+      const u = await post('/api/update');
       if (working.current) return;
+      setVersion(u);
       if (u.pending) return void follow();
       setNews(u.news);
       setState(u.available ? 'available' : 'none');
-    }, () => {});
-  }, [live]);
+    } catch { /* the office is not reachable: the badge at the top left says so */ } finally { setChecking(false); }
+  };
+  useEffect(() => { if (live) void check(); }, [live]);
 
   const install = async () => {
     if (working.current) return;
@@ -140,9 +149,15 @@ function UpdateOffice() {
     } catch (e) { working.current = false; setError((e as Error).message); setState('error'); }
   };
 
+  const running = state !== 'none' && state !== 'available' && state !== 'error';
+  return { state, running, news, busy, error, version, checking, check, install };
+}
+type Update = ReturnType<typeof useUpdate>;
+
+/** Shown only when GitHub has a newer version: one click installs it. */
+function UpdateOffice({ state, running, news, busy, error, install }: Update) {
   if (state === 'none') return null;
   const label = { available: 'Update', pulling: 'Downloading…', waiting: busy ? 'Waiting…' : 'Updating…', restarting: 'Installing…', error: 'Update' }[state];
-  const running = state !== 'available' && state !== 'error';
   return (
     <div className="group relative">
       <button onClick={install} disabled={running}
@@ -168,8 +183,34 @@ function UpdateOffice() {
   );
 }
 
+/** Settings → Version: always there, so "no Update button" is never a question. */
+function VersionRow({ state, running, version, checking, check, install }: Update) {
+  if (!version) return null;
+  const date = version.version && new Date(`${version.version}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const isNew = state === 'available' || state === 'error';
+  const [text, tip] = !version.clone ? [version.label ?? 'Updated by hand', 'This office does not update from GitHub, so it has no Update button']
+    : running ? ['Updating…', 'The new version is being installed']
+    : checking ? ['Checking…', 'Looking for a new version on GitHub']
+    : version.offline ? ['Could not check', 'GitHub could not be reached. Check the internet and try again']
+    : ['✓ Up to date', 'This is the newest version'];
+  return (
+    <div className="mt-2 flex items-center justify-between gap-2 whitespace-nowrap">
+      <span title={version.version ? `This version is from ${version.version}` : undefined}>Version{date && <span className="text-muted"> · {date}</span>}</span>
+      <div className="flex items-center gap-1">
+        {isNew && version.clone
+          ? <button onClick={install} className="rounded-md bg-emerald-400/15 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-400/25" title="Install the new version">⬆ Update</button>
+          : <span className={text.startsWith('✓') ? 'text-emerald-300' : 'text-muted'} title={tip}>{text}</span>}
+        {version.clone && !isNew && !running && (
+          <button onClick={check} disabled={checking} aria-label="Check for a new version" title="Check for a new version"
+            className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-white/12"><RestartIcon spin={checking} /></button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Data source and simulation speed live in a small settings menu, out of the way. */
-function Settings() {
+function Settings({ update }: { update: Update }) {
   const s = useOffice();
   const [open, setOpen] = useState(false);
   return (
@@ -207,6 +248,7 @@ function Settings() {
               <input type="checkbox" checked={s.voiceOn} onChange={(e) => s.setVoice(e.target.checked)} />
             </label>
             <RestartServer />
+            <VersionRow {...update} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -241,6 +283,7 @@ function Shots() {
 
 export function TopBar() {
   const s = useOffice();
+  const update = useUpdate();
   return (
     <header className="pointer-events-auto flex flex-wrap items-center gap-2 px-4 pt-3">
       <div className="panel flex items-center gap-3 px-3 py-2">
@@ -288,9 +331,9 @@ export function TopBar() {
 
       <div className="ml-auto flex items-center gap-2">
         {s.mode === 'overview' && <Shots />}
-        <UpdateOffice />
+        <UpdateOffice {...update} />
         <OrgMapButton />
-        <Settings />
+        <Settings update={update} />
       </div>
     </header>
   );

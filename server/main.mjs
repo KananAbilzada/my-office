@@ -351,7 +351,8 @@ async function handleApi(req, res, pathname) {
       }
       // the Update button: is there a new version on GitHub, and `git pull` it (the office then restarts by itself)
       case '/api/update':
-        return json(res, 200, canRestart ? await checkUpdate() : { available: false, pending: false, news: [] });
+        // office.json → "versionLabel": what Settings shows for an office that does not update from GitHub
+        return json(res, 200, { ...(canRestart ? await checkUpdate() : { clone: false, available: false, pending: false, news: [] }), label: officeSettings().versionLabel ?? null });
       case '/api/update/install':
         if (!canRestart) return json(res, 400, { error: 'Started without server/server.mjs: update it there.' });
         await installUpdate();

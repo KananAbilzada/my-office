@@ -26,18 +26,22 @@ const git = (...args) => new Promise((resolve, reject) => execFile('git', args, 
 const isClone = () => fs.existsSync(GIT);
 
 let checking = null, pulled = false;
-/** Is there a newer version on GitHub? → { available, pending, news }. pending: pulled, the restart is still to come. */
+/** Is there a newer version on GitHub? → { clone, version, offline, available, pending, news }.
+ *  version: the date of the version in use. offline: GitHub did not answer, so "up to date" is not certain.
+ *  pending: pulled, the restart is still to come. */
 export function checkUpdate() {
   return (checking ??= (async () => {
-    const none = { available: false, pending: pulled, news: [] };
-    if (!isClone() || pulled) return none;
+    const none = { clone: isClone(), version: null, offline: false, available: false, pending: pulled, news: [] };
+    if (!none.clone || pulled) return none;
     try {
-      await git('rev-parse', '@{u}'); // a branch without an upstream has nothing to update from
-      await git('fetch', '--quiet').catch(() => {}); // offline: what the last look found still counts
+      none.version = await git('log', '-1', '--format=%cs');
+      // a branch without an upstream has nothing to update from
+      if (!(await git('rev-parse', '@{u}').catch(() => ''))) return { ...none, clone: false };
+      await git('fetch', '--quiet').catch(() => { none.offline = true; }); // what the last look found still counts
       if (!(await git('diff', '--name-only', 'HEAD...@{u}')).split('\n').some((f) => ENGINE.test(f))) return none;
       const news = (await git('log', '--no-merges', '--format=%s', '-n', '8', 'HEAD..@{u}')).split('\n').filter(Boolean);
-      return { available: true, pending: false, news };
-    } catch { return none; }
+      return { ...none, available: true, news };
+    } catch { return { ...none, offline: true }; }
   })().finally(() => { checking = null; }));
 }
 

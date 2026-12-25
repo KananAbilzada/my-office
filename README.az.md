@@ -100,6 +100,8 @@ Ofisin girişi Claude app-dən və Chrome extension-dan ayrıdır. Claude in Chr
 
 Yeni versiya çıxanda ofisin yuxarı sağ küncündə yaşıl **⬆ Update** düyməsi görünür. Klikləyin, vəssalam: terminal lazım deyil. Üzərinə gətirəndə nəyin yeni olduğu yazılır. Ofis yeni versiyanı başlayanda və səhifəni açanda (və ya yeniləyəndə) yoxlayır, taymerlə yox.
 
+**⚙ → Version** sətri vəziyyəti həmişə göstərir: `✓ Up to date` (ən son versiyadasınız) və ya həmin **⬆ Update** düyməsi. Yanındakı ↻ yeni versiyanı dərhal yoxlayır.
+
 Eyni şey terminaldan:
 
 ```bash
