@@ -2,7 +2,9 @@
 // the old open-plan hall plus the old game room and the corridor's east end. It is split into the rooms
 // listed in office.json ("rooms"), one under the other: the first (the big one) opens on the corridor's
 // end, the other two on the lounge. A room belongs to the project whose project.json "room" has the same
-// name; a room with no project yet gets empty desks. (The original Cyber Security wing east of x = 20 is gone.)
+// name; a room with no project yet gets empty desks.
+// More than three rooms: the building grows to the east, one more column of the same three slots (17.5 m wide) for
+// every three rooms, filled from the top. A room there has a door in its west wall, into the room beside it.
 //
 //   z=-15  ┌─────────────────────────────────┐
 //          │                                 │
@@ -17,10 +19,8 @@
 //    door) │                                 │
 //   z=15   └─────────────────────────────────┘
 //        x=2.5                             x=20
-import { office, isLead, BUILDING_ROOMS, type OfficePerson } from './config';
+import { office, isLead, teamRoomNames, type OfficePerson } from './config';
 
-export const WING_X0 = 20;
-export const WING_END = 20;
 export const PIECE = 2.5;
 
 export const HALL = { minX: 2.5, maxX: 20, minZ: -15, maxZ: 15 };
@@ -29,7 +29,8 @@ const MID_Z = 7.5;    // between the second and the third room (the lounge has a
 const COL = 2.5;
 const LEAD_CLEAR = 3.6; // the team's desks keep at least this far (x) from the team lead's desk
 
-export interface TeamRoom { id: string; name: string; project: string | null; minX: number; maxX: number; minZ: number; maxZ: number }
+/** slot: 0 top, 1 middle, 2 bottom; dx: how far east of the hall the room's column is (0 for the first three rooms). */
+export interface TeamRoom { id: string; name: string; project: string | null; minX: number; maxX: number; minZ: number; maxZ: number; slot: number; dx: number }
 /** rot: the desk is turned like the Workstation group (π/2: its person sits east of it facing west; -π/2: west, facing east).
  *  lead: the team lead's desk, with the room's flip-chart board behind them. */
 export interface TeamDesk { key: string | null; x: number; z: number; room: string; rot?: number; lead?: boolean }
@@ -43,14 +44,31 @@ function rects(n: number): Rect[] {
   if (n === 2) return [{ minX, maxX, minZ, maxZ: SPLIT_Z }, { minX, maxX, minZ: SPLIT_Z, maxZ }];
   return [{ minX, maxX, minZ, maxZ: SPLIT_Z }, { minX, maxX, minZ: SPLIT_Z, maxZ: MID_Z }, { minX, maxX, minZ: MID_Z, maxZ }];
 }
+const PER_COLUMN = 3;
+const COLUMN_W = HALL.maxX - HALL.minX;
+const SLOT_END = [SPLIT_Z, MID_Z, HALL.maxZ]; // the south side of a column with 1, 2 or 3 rooms
+/** The columns added east of the hall for the 4th room and on: how many rooms each holds and where it ends. */
+export interface EastColumn { minX: number; maxX: number; maxZ: number; rooms: number }
+const eastColumns = (n: number): EastColumn[] => Array.from({ length: Math.max(0, Math.ceil(n / PER_COLUMN) - 1) }, (_, i) => {
+  const rooms = Math.min(PER_COLUMN, n - (i + 1) * PER_COLUMN), minX = HALL.maxX + i * COLUMN_W;
+  return { minX, maxX: minX + COLUMN_W, maxZ: SLOT_END[rooms - 1], rooms };
+});
+/** Every room's slot: the first three share the hall, the rest fill the east columns. */
+function places(n: number): (Rect & { slot: number; dx: number })[] {
+  if (n <= PER_COLUMN) return rects(n).map((r, slot) => ({ ...r, slot, dx: 0 }));
+  return Array.from({ length: n }, (_, i) => {
+    const slot = i % PER_COLUMN, dx = Math.floor(i / PER_COLUMN) * COLUMN_W, r = rects(PER_COLUMN)[slot];
+    return { ...r, minX: r.minX + dx, maxX: r.maxX + dx, slot, dx };
+  });
+}
 const slots = (a: number, b: number) => Math.round(Math.abs(b - a) / PIECE);
 
 function build() {
-  const names = office().rooms.slice(0, BUILDING_ROOMS); // the hall holds three rooms
+  const names = teamRoomNames();
   if (!names.length) names.push('Workspace');
   const rooms: TeamRoom[] = [];
   const desks: TeamDesk[] = [];
-  rects(names.length).forEach((r, i) => {
+  places(names.length).forEach((r, i) => {
     const name = names[i];
     const proj = office().projects.find((p) => p.room.toLowerCase() === name.toLowerCase()) ?? null;
     const room: TeamRoom = { id: `team-${i}`, name, project: proj?.id ?? null, ...r };
@@ -115,9 +133,15 @@ function build() {
   });
   // inner walls: glass between the rooms (each room has its own door: corridor end or lounge)
   const walls: TeamWall[] = [];
-  if (names.length >= 2) walls.push({ a: [HALL.minX, SPLIT_Z], b: [HALL.maxX, SPLIT_Z], face: '+z', pieces: Array(slots(HALL.minX, HALL.maxX)).fill('glass') });
-  if (names.length >= 3) walls.push({ a: [HALL.minX, MID_Z], b: [HALL.maxX, MID_Z], face: '+z', pieces: Array(slots(HALL.minX, HALL.maxX)).fill('glass') });
-  return { rooms, desks, walls, ...furnish(rooms, desks) };
+  const across = (r: { minX: number; maxX: number }, z: number) => walls.push({ a: [r.minX, z], b: [r.maxX, z], face: '+z', pieces: Array(slots(r.minX, r.maxX)).fill('glass') });
+  if (names.length >= 2) across(HALL, SPLIT_Z);
+  if (names.length >= 3) across(HALL, MID_Z);
+  const east = eastColumns(names.length);
+  for (const c of east) {
+    if (c.rooms >= 2) across(c, SPLIT_Z);
+    if (c.rooms >= 3) across(c, MID_Z);
+  }
+  return { rooms, desks, walls, east, ...furnish(rooms, desks) };
 }
 
 /** Floor furniture people walk around: [model, x, z, rotY, w, d] (w × d = world footprint), like layout.ts FLOOR_DECOR. */
@@ -140,12 +164,13 @@ function furnish(rooms: TeamRoom[], desks: TeamDesk[]) {
     const pts = [[-1.35, -0.75], [1.35, -0.75], [-1.35, 1.75], [1.35, 1.75]].map(([lx, lz]) => [d.x + lx * c + lz * s, d.z - lx * s + lz * c]);
     return { minX: Math.min(...pts.map((p) => p[0])), maxX: Math.max(...pts.map((p) => p[0])), minZ: Math.min(...pts.map((p) => p[1])), maxZ: Math.max(...pts.map((p) => p[1])) };
   };
-  rooms.forEach((r, slot) => {
+  rooms.forEach((r) => {
+    const { slot, dx } = r; // the places below are the hall's; a room in an east column is the same, dx further east
     const mine = desks.filter((d) => d.room === r.id).map(zone);
     const free = (x: number, z: number, w: number, dd: number) =>
-      !mine.some((b) => x + w / 2 > b.minX && x - w / 2 < b.maxX && z + dd / 2 > b.minZ && z - dd / 2 < b.maxZ);
-    const put = (m: string, x: number, z: number, rot: number, w: number, dd: number) => { if (free(x, z, w, dd)) decor.push([m, x, z, rot, w, dd]); };
-    const lay = (m: string, x: number, y: number, z: number, rot: number) => flat.push([m, x, y, z, rot]);
+      !mine.some((b) => x + dx + w / 2 > b.minX && x + dx - w / 2 < b.maxX && z + dd / 2 > b.minZ && z - dd / 2 < b.maxZ);
+    const put = (m: string, x: number, z: number, rot: number, w: number, dd: number) => { if (free(x, z, w, dd)) decor.push([m, x + dx, z, rot, w, dd]); };
+    const lay = (m: string, x: number, y: number, z: number, rot: number) => flat.push([m, x + dx, y, z, rot]);
     // the team lead's flip-chart board stands behind them by the east wall, facing the team (clear of the aisle behind the chair)
     const lead = desks.find((d) => d.room === r.id && d.lead);
     if (lead) decor.push(['Presentation_Chart_01', r.maxX - 0.75, lead.z, -Math.PI / 2, 0.8, 0.8]);
@@ -156,7 +181,7 @@ function furnish(rooms: TeamRoom[], desks: TeamDesk[]) {
       put('Cabinets_01', 2.8, -8.75, W_, 0.58, 0.5);
       put('Cabinets_01', 2.8, -8.2, W_, 0.58, 0.5);
       lay('Clock_01', 2.62, 2.35, -11.0, W_);
-      lay('CorkBoard_01', 2.62, 0.95, -6.3, W_);
+      if (!dx) lay('CorkBoard_01', 2.62, 0.95, -6.3, W_); // an east column's room has its door here
       put('Fan_Pedistal_01', 5.6, -14.3, 0.4, 0.7, 0.7);
       // east wall: the backend's server racks on the solid piece, a water cooler by the door-side plant
       put('Server_Cabinet_01_Full', 19.5, -12.0, E, 1.0, 0.95);
@@ -179,8 +204,10 @@ function furnish(rooms: TeamRoom[], desks: TeamDesk[]) {
       put('Plant_10', 9.3, -14.5, 0.7, 0.5, 0.5);
       put('Plant_10', 13.2, -14.5, -0.5, 0.5, 0.5);
       // a bean-bag corner by the west wall, under the cork board (the corridor door's path stays open)
-      put('Chair_BeanBag_02', 3.4, -7.1, 1.2, 0.85, 0.85);
-      put('Chair_BeanBag_04', 4.6, -6.3, 2.2, 0.85, 0.85);
+      if (!dx) {
+        put('Chair_BeanBag_02', 3.4, -7.1, 1.2, 0.85, 0.85);
+        put('Chair_BeanBag_04', 4.6, -6.3, 2.2, 0.85, 0.85);
+      }
     } else if (slot === 1) {
       // sofa corner by the east windows, the fish tank on the solid piece
       lay('Rug_03', 18.3, 0.01, 1.25, 0);
@@ -218,5 +245,9 @@ function furnish(rooms: TeamRoom[], desks: TeamDesk[]) {
 }
 
 export const TEAM = build();
-/** Kept for the code written for the old east wing: there is no wing now. */
-export const WING = { rooms: [] as TeamRoom[], desks: [] as TeamDesk[] };
+/** The columns east of the hall (none with three rooms or fewer). */
+export const EAST = TEAM.east;
+/** The building's east end. */
+export const EAST_END = EAST.length ? EAST[EAST.length - 1].maxX : HALL.maxX;
+/** Where the outer east wall stands at this z (a column with one or two rooms leaves the wall behind it outside). */
+export const outerEast = (z: number) => EAST.reduce((x, c) => (z < c.maxZ ? c.maxX : x), HALL.maxX);

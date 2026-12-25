@@ -2,7 +2,7 @@ import { office, isLead, inBuilding } from '../myoffice/config';
 import type { Agent, AgentId, AgentProfile } from './types';
 
 // My Office: the people come from project.json (myoffice/config.ts), with their own names and roles.
-// (only people with a desk in the building: see BUILDING_ROOMS)
+// (only people with a desk in the building: see inBuilding in myoffice/config.ts)
 export const PROFILES: Record<AgentId, AgentProfile> = Object.fromEntries(office().people.filter(inBuilding).map((p) => [p.key, {
   id: p.key,
   name: p.name,

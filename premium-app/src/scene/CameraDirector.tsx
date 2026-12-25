@@ -1,6 +1,6 @@
 // Overview: orbit controls + animated presets. Virtual Life: follows the player's rig.
 // Switching modes flies the camera smoothly instead of cutting.
-import { TEAM } from '../myoffice/wing';
+import { TEAM, EAST_END } from '../myoffice/wing';
 const ROOM0 = TEAM.rooms[0];
 const ROOM_MID = ROOM0 ? (ROOM0.minX + ROOM0.maxX) / 2 : 6;
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -15,8 +15,10 @@ import { roomAt, FLOOR } from '../world/layout';
 import { RENDER } from './RenderController';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const EXTRA = EAST_END - 20;
 export const PRESETS: Record<CameraPreset, { pos: THREE.Vector3; look: THREE.Vector3 }> = {
-  overview: { pos: V(5, 46, 22), look: V(5, 0, -1) },
+  // further back when the building has grown to the east
+  overview: { pos: V(5 + EXTRA / 2, 46 + EXTRA * 0.8, 22 + EXTRA * 0.35), look: V(5 + EXTRA / 2, 0, -1) },
   // the whole east side of the building (the team rooms, from the old game room down to the back wall)
   workspace: { pos: V(11.25, 27, 21), look: V(11.25, 0.5, -0.5) },
   meeting: { pos: V(-15, 11, 0.5), look: V(-15, 0.8, -10) },
@@ -188,7 +190,7 @@ export function CameraDirector() {
       dampingFactor={0.08}
       maxPolarAngle={1.42}
       minDistance={3}
-      maxDistance={80}
+      maxDistance={80 + EXTRA}
       // hand tool: left drag (one finger) walks across the floor, right drag / two fingers turn, wheel zooms;
       // while focused on someone the buttons swap, so left drag looks around them 360°
       screenSpacePanning={false}

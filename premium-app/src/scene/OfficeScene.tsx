@@ -12,6 +12,7 @@ import { Player } from './Player';
 import { Npcs } from './Npcs';
 import { CameraDirector, PRESETS } from './CameraDirector';
 import { FOOTPRINT } from '../world/layout';
+import { TEAM, EAST_END } from '../myoffice/wing';
 import { RENDER, RenderController } from './RenderController';
 import { PERF_SHOT, PerfProbe } from './PerfProbe';
 import { FrameLimiter } from './FrameLimiter';
@@ -23,7 +24,11 @@ const ROOM_LIGHTS: [number, number, number, number][] = [
   [-15, -10, 22, 12], [-6.2, -10, 18, 10], [2.5, -10, 22, 13], [15, -10, 20, 12],
   [-15, 1.2, 20, 11], [-15, 10, 20, 11], [-4, 5, 28, 15],
   [7.5, 6, 26, 14], [15, 6, 26, 14], [0, 12.5, 9, 6],
+  // one in the middle of every team room added to the east
+  ...TEAM.rooms.filter((r) => r.dx).map((r): [number, number, number, number] => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2, 34, 16]),
 ];
+/** How much further east than the original 40 m the building reaches (the sun's shadow box and the fog grow with it). */
+const EXTRA = EAST_END - 20;
 
 /** The sun/moon shadows only change when the building does, so draw them a few times after loading, not every frame. */
 function StaticShadows() {
@@ -89,7 +94,7 @@ export function OfficeScene() {
     >
       {/* evening: dark outside, the office lit warm from inside */}
       <color attach="background" args={['#0b1222']} />
-      <fog attach="fog" args={['#0b1222', 60, 150]} />
+      <fog attach="fog" args={['#0b1222', 60 + EXTRA, 150 + EXTRA]} />
 
       <hemisphereLight args={['#4a5f8f', '#2a1d14']} intensity={inside ? INSIDE.hemisphere : 0.6} />
       <ambientLight intensity={inside ? INSIDE.ambient : 0.1} color="#ffe2c2" />
@@ -101,10 +106,10 @@ export function OfficeScene() {
         castShadow
         shadow-mapSize={[4096, 4096]}
         shadow-camera-left={-34}
-        shadow-camera-right={34}
+        shadow-camera-right={34 + EXTRA * 0.7}
         shadow-camera-top={30}
-        shadow-camera-bottom={-30}
-        shadow-camera-near={1}
+        shadow-camera-bottom={-30 - EXTRA * 0.6}
+        shadow-camera-near={1 - EXTRA}
         shadow-camera-far={110}
         shadow-bias={-0.0003}
         shadow-normalBias={0.03}

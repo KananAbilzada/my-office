@@ -51,10 +51,17 @@ export async function loadConfig(): Promise<OfficeConfig> {
 export const office = (): OfficeConfig => globalThis.__MY_OFFICE__ ?? { name: 'Office', rooms: [], people: [], projects: [] };
 export const LEAD = 'rehber';
 export const isLead = (p: OfficePerson) => p.agent === 'main';
-/** The building's hall holds this many team rooms (myoffice/wing.ts). Further projects are on the 🕸 map and in
- *  their chat panels, but have no room and no desks in 3D (their people are not placed in the building). */
-export const BUILDING_ROOMS = 3;
-const shownRooms = () => new Set(office().rooms.slice(0, BUILDING_ROOMS).map((r) => r.toLowerCase()));
+/** The team rooms, in the building's order: office.json "rooms", then any project whose room is not listed there.
+ *  Every project has a room in 3D: the building grows to the east when there are more than three (myoffice/wing.ts). */
+export const teamRoomNames = (): string[] => {
+  const out: string[] = [], seen = new Set<string>();
+  for (const r of [...office().rooms, ...office().projects.map((p) => p.room)]) {
+    const k = String(r ?? '').toLowerCase();
+    if (k && !seen.has(k)) { seen.add(k); out.push(r); }
+  }
+  return out;
+};
+const shownRooms = () => new Set(teamRoomNames().map((r) => r.toLowerCase()));
 export const inBuilding = (p: OfficePerson) => isLead(p) || shownRooms().has(String(p.roomName ?? '').toLowerCase());
 /** A project whose room is not in the building: its events are not shown in 3D. */
 export const offBuilding = (projectId: string) => {

@@ -19,16 +19,16 @@
 //   z=15  └──entrance┴───────┴──┴──────┴───────────────────────┘
 //        x=-20     x=-10    x=-2.5    x=2.5                   x=20
 import type { AgentId } from '../core/types';
-import { WING, WING_END, WING_X0, TEAM } from '../myoffice/wing';
+import { HALL, EAST, EAST_END, TEAM } from '../myoffice/wing';
 import { LEAD } from '../myoffice/config';
 
 export interface Box { minX: number; minZ: number; maxX: number; maxZ: number; }
 export interface Spot { x: number; z: number; rot: number; }
 
-/** What the building covers: the main block and the east wing. */
-export const FOOTPRINT: Box[] = [{ minX: -20, maxX: 20, minZ: -15, maxZ: 15 }, ...(WING_END > WING_X0 ? [{ minX: WING_X0, maxX: WING_END, minZ: -15, maxZ: -2.5 }] : [])];
+/** What the building covers: the main block and the columns of team rooms added to its east. */
+export const FOOTPRINT: Box[] = [{ minX: -20, maxX: 20, minZ: -15, maxZ: 15 }, ...EAST.map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: -15, maxZ: c.maxZ }))];
 /** The box around the whole floor (the navigation grid covers it). */
-export const FLOOR = { minX: -20, maxX: Math.max(20, WING_END), minZ: -15, maxZ: 15 };
+export const FLOOR = { minX: -20, maxX: EAST_END, minZ: -15, maxZ: 15 };
 export const WALL_H = 3;
 export const PIECE = 2.5;
 
@@ -59,10 +59,6 @@ ROOMS.push(...TEAM.rooms.map((r): Room => ({
   // the same carpet as the original Workspace in every room
   floor: 'B:Floor_Carpet_01', palette: '02', walls: '03', style: 'baseboard',
 })));
-ROOMS.push(...WING.rooms.map((r): Room => ({
-  id: r.id, name: r.name, minX: r.minX, maxX: r.maxX, minZ: -15, maxZ: -5,
-  floor: 'B:Floor_Carpet_01', palette: '01', walls: '01', style: 'trim',
-})));
 export const room = (id: string) => ROOMS.find((r) => r.id === id)!;
 export const roomAt = (x: number, z: number) => ROOMS.find((r) => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ);
 
@@ -77,25 +73,27 @@ export const WIDE = new Set<PieceKind>(['window2x', 'glassLarge', 'glassLargeDoo
 export interface WallRun { a: [number, number]; b: [number, number]; pieces: PieceKind[]; /** which side the pieces' faces point to */ face: '+x' | '-x' | '+z' | '-z'; }
 
 const repeat = (k: PieceKind, n: number): PieceKind[] => Array(n).fill(k);
-function wingRuns(): WallRun[] {
-  if (WING_END <= WING_X0) return [];
-  const slots = (a: number, b: number) => Math.round((b - a) / PIECE);
-  const runs: WallRun[] = [];
-  const n = slots(WING_X0, WING_END);
-  // outer walls: north windows, south (corridor) windows, the east end with the elevator
-  runs.push({ a: [WING_X0, -15], b: [WING_END, -15], face: '+z', pieces: Array.from({ length: n }, (_, i): PieceKind => (i % 2 ? 'window' : 'solid')) });
-  runs.push({ a: [WING_X0, -2.5], b: [WING_END, -2.5], face: '-z', pieces: Array.from({ length: n }, (_, i): PieceKind => (i % 3 === 1 ? 'window' : 'solid')) });
-  runs.push({ a: [WING_END, -15], b: [WING_END, -2.5], face: '-x', pieces: ['solid', 'window', 'window', 'solid', 'elevator'] });
-  for (const r of WING.rooms) {
-    // the wall between rooms (and the game room at x = 20), seen from the wing
-    runs.push({ a: [r.minX, -15], b: [r.minX, -5], face: '+x', pieces: repeat('solid', 4) });
-    // glass front toward the corridor, door near the west end
-    const k = slots(r.minX, r.maxX);
-    runs.push({ a: [r.minX, -5], b: [r.maxX, -5], face: '+z', pieces: Array.from({ length: k }, (_, i): PieceKind => (i === 1 ? 'glassdoor' : 'glass')) });
-  }
-  return runs;
+/** An east wall's outside pieces, north to south, and the ones used where it stands between two columns of team rooms:
+ *  solid where furniture hangs on it, glass elsewhere, and one door for each room behind it (top, middle, bottom). */
+const EAST_WALL: PieceKind[] = ['window', 'solid', 'window', 'window', 'solid', 'window', 'window', 'solid', 'window2x', 'covered', 'solid', 'window'];
+const SHARED_WALL: PieceKind[][] = [['solid', 'solid', 'glass', 'glassdoor', 'glass'], ['glass', 'glass', 'solid', 'glassdoor'], ['glass', 'solid', 'glassdoor']];
+/** The wall at x from z = -15 to maxZ, with `rooms` team rooms on its other side. */
+function eastWall(x: number, maxZ: number, rooms: number): WallRun {
+  const shared = SHARED_WALL.slice(0, rooms).flat();
+  const pieces = [...shared, ...EAST_WALL.slice(shared.length)].slice(0, Math.round((maxZ + 15) / PIECE));
+  // a 5 m window cut in half becomes a 2.5 m one
+  pieces.forEach((k, i) => { if ((k === 'window2x' && pieces[i + 1] !== 'covered') || (k === 'covered' && pieces[i - 1] !== 'window2x')) pieces[i] = 'window'; });
+  return { a: [x, -15], b: [x, maxZ], face: '-x', pieces };
 }
-/** My Office: glass walls between the team rooms, and the corridor wall's doors (one per room). */
+/** The outer walls of the columns east of the hall. */
+function eastRuns(): WallRun[] {
+  return EAST.flatMap((c, i): WallRun[] => [
+    { a: [c.minX, -15], b: [c.maxX, -15], face: '+z', pieces: ['window', 'window2x', 'covered', 'window', 'solid', 'window', 'window'] },
+    { a: [c.minX, c.maxZ], b: [c.maxX, c.maxZ], face: '-z', pieces: ['window2x', 'covered', 'window', 'window2x', 'covered', 'window', 'window'] },
+    eastWall(c.maxX, c.maxZ, EAST[i + 1]?.rooms ?? 0),
+  ]);
+}
+/** My Office: glass walls between the team rooms. */
 function teamRuns(): WallRun[] {
   return TEAM.walls.map((w) => ({ a: w.a, b: w.b, face: w.face, pieces: w.pieces as PieceKind[] }));
 }
@@ -105,7 +103,7 @@ export const WALL_RUNS: WallRun[] = [
   { a: [-20, -15], b: [20, -15], face: '+z', pieces: ['window', 'solid', 'solid', 'window', 'window2x', 'covered', 'solid', 'window', 'window', 'window', 'window2x', 'covered', 'window', 'solid', 'window', 'window'] },
   { a: [-20, -15], b: [-20, 15], face: '+x', pieces: ['window2x', 'covered', 'window2x', 'covered', 'elevator', 'window', 'solid', 'window', 'glassdoor', 'solid', 'window', 'window'] },
   // the east wall: all Workspace now (the old game room and the corridor's end)
-  { a: [20, -15], b: [20, 15], face: '-x', pieces: ['window', 'solid', 'window', 'window', 'solid', 'window', 'window', 'solid', 'window2x', 'covered', 'solid', 'window'] },
+  eastWall(HALL.maxX, HALL.maxZ, EAST[0]?.rooms ?? 0),
   { a: [-20, 15], b: [20, 15], face: '-z', pieces: ['window', 'window', 'window', 'window', 'window', 'window', 'window', 'solid', 'solid', 'window2x', 'covered', 'window', 'window2x', 'covered', 'window', 'window'] },
   // back rooms ↔ corridor (z = -5)
   { a: [-20, -5], b: [-10, -5], face: '-z', pieces: ['glassLarge', 'covered', 'glassLargeDoor', 'covered'] },
@@ -126,8 +124,8 @@ export const WALL_RUNS: WallRun[] = [
   { a: [-2.5, 10], b: [2.5, 10], face: '-z', pieces: ['door', 'door'] },
   { a: [-2.5, 10], b: [-2.5, 15], face: '-x', pieces: ['solid', 'solid'] },
   { a: [0, 10], b: [0, 15], face: '+x', pieces: ['solid', 'solid'] },
-  // My Office: the project wing (lead offices + team rooms), generated from project.json
-  ...wingRuns(),
+  // My Office: more than three team rooms: the columns to the east
+  ...eastRuns(),
   ...teamRuns(),
 ];
 
@@ -331,7 +329,6 @@ export const OBSTACLES: Box[] = [
   ...CUBICLE_DESKS.map((d) => (Math.abs(Math.sin(d.rot)) > 0.5 ? box(d.x, d.z, DESK_SIZE.d, DESK_SIZE.w) : box(d.x, d.z, DESK_SIZE.w, DESK_SIZE.d))),
   ...SOC_DESKS.map((d) => box(d.x, d.z, DESK_SIZE.w, DESK_SIZE.d)),
   box(LEAD_DESK.x, LEAD_DESK.z, 2.18, 0.95),
-  ...WING.desks.map((d) => box(d.x, d.z, DESK_SIZE.w, DESK_SIZE.d)),
   box(MEETING_TABLE.x, MEETING_TABLE.z, MEETING_TABLE.w, MEETING_TABLE.d),
   box(COFFEE_BAR.x, COFFEE_BAR.z, COFFEE_BAR.w, COFFEE_BAR.d),
   box(KITCHEN_ISLAND.x, KITCHEN_ISLAND.z, KITCHEN_ISLAND.w, KITCHEN_ISLAND.d),

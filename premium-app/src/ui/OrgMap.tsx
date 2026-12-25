@@ -116,6 +116,70 @@ let fresh = false; // first read after an edit: the server re-reads the projects
 const fetchOrg = () => { const f = fresh; fresh = false; return post<Org>('/api/org', f ? { fresh: 1 } : {}); };
 
 // ---------- component ----------
+/** Zoom and pan of the graph: the mouse wheel (or a trackpad pinch) zooms at the pointer, a drag moves it.
+ *  Until the user does either, the whole graph is kept fitted to the space there is. */
+const MIN_ZOOM = 0.25, MAX_ZOOM = 4;
+type View = { x: number; y: number; k: number };
+function usePanZoom(open: boolean, size: { width: number; height: number } | null) {
+  const [el, ref] = useState<HTMLDivElement | null>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [own, setOwn] = useState<View | null>(null); // null: fitted
+  const [dragging, setDragging] = useState(false);
+  const fitK = size && box.w ? Math.min(1.3, box.w / size.width, box.h / size.height) : 1;
+  const view: View = own ?? { k: fitK, x: size ? (box.w - size.width * fitK) / 2 : 0, y: size ? Math.max(0, Math.min(24, (box.h - size.height * fitK) / 2)) : 0 };
+  const now = useRef(view);
+  now.current = view;
+  const zoomAt = useRef((_f: number, _px: number, _py: number) => {});
+  zoomAt.current = (f, px, py) => {
+    const v = now.current, k = Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, fitK), v.k * f));
+    const next = { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
+    now.current = next; // several wheel events can come before the next render
+    setOwn(next);
+  };
+  useEffect(() => { if (!open) setOwn(null); }, [open]);
+  useEffect(() => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    // not a React handler: those are passive, and the page would scroll or zoom as well
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+      zoomAt.current(Math.exp(-Math.max(-120, Math.min(120, d)) * (e.ctrlKey ? 0.01 : 0.002)), e.clientX - r.left, e.clientY - r.top);
+    };
+    let from: { px: number; py: number; v: View; moved: boolean } | null = null;
+    let swallow = false;
+    const down = (e: PointerEvent) => { swallow = false; if (e.button === 0) from = { px: e.clientX, py: e.clientY, v: now.current, moved: false }; };
+    const move = (e: PointerEvent) => {
+      if (!from) return;
+      const dx = e.clientX - from.px, dy = e.clientY - from.py;
+      if (!from.moved && Math.hypot(dx, dy) < 5) return;
+      if (!from.moved) { from.moved = true; setDragging(true); }
+      setOwn({ ...from.v, x: from.v.x + dx, y: from.v.y + dy });
+    };
+    const up = () => { swallow = !!from?.moved; from = null; setDragging(false); };
+    // the click that ends a drag selects nothing
+    const click = (e: MouseEvent) => { if (swallow) { e.stopPropagation(); swallow = false; } };
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('click', click, true);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('click', click, true);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, [el]);
+  return { ref, view, dragging, fit: () => setOwn(null), zoom: (f: number) => zoomAt.current(f, box.w / 2, box.h / 2) };
+}
+
 export function OrgMap() {
   const { open, setOpen } = useOrgMap();
   const [org, setOrg] = useState<Org | null>(null);
@@ -147,6 +211,7 @@ export function OrgMap() {
   useEffect(() => { if (!open) { setSel(null); setAdding(false); } }, [open]);
 
   const L = useMemo(() => (org ? layout(org) : null), [org]);
+  const pz = usePanZoom(open, L);
   const focus = hover ?? sel;
   const linked = useMemo(() => {
     const s = new Set<string>();
@@ -192,11 +257,12 @@ export function OrgMap() {
 
           <div className="flex min-h-0 flex-1">
             {/* graph */}
-            <div className="relative min-w-0 flex-1 overflow-auto" onClick={() => setSel(null)}>
+            <div ref={pz.ref} onClick={() => setSel(null)} onDoubleClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).tagName === 'svg') pz.fit(); }}
+              className={`relative min-w-0 flex-1 touch-none select-none overflow-hidden ${pz.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}>
               {err && <div className="m-6 text-[13px] text-rose-300">Map failed to load: {err}</div>}
               {!org && !err && <div className="m-6 text-[13px] text-muted">Loading…</div>}
               {org && L && (
-                <svg viewBox={`0 0 ${L.width} ${L.height}`} className="mx-auto block h-auto w-full min-w-[760px] max-w-[1500px]" style={{ maxHeight: 'calc(100vh - 140px)' }}>
+                <svg className="block h-full w-full">
                   <defs>
                     {Object.entries(EDGE_STYLE).map(([k, s]) => (
                       <marker key={k} id={`arr-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -204,6 +270,7 @@ export function OrgMap() {
                       </marker>
                     ))}
                   </defs>
+                  <g transform={`translate(${pz.view.x},${pz.view.y}) scale(${pz.view.k})`}>
                   {edges.map((e, i) => {
                     const a = L.pos.get(e.from), b = L.pos.get(e.to);
                     if (!a || !b) return null;
@@ -253,7 +320,16 @@ export function OrgMap() {
                       </g>
                     );
                   })}
+                  </g>
                 </svg>
+              )}
+              {org && L && (
+                <div className="absolute bottom-4 right-4 flex items-center gap-1 rounded-lg border border-line bg-[#0b0e16]/90 p-1 text-[13px]" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} title="Mouse wheel: zoom · drag: move">
+                  <button onClick={() => pz.zoom(1 / 1.3)} aria-label="Zoom out" className="h-7 w-7 rounded-md font-semibold hover:bg-white/14">−</button>
+                  <span className="w-11 text-center text-[11.5px] tabular-nums text-muted">{Math.round(pz.view.k * 100)}%</span>
+                  <button onClick={() => pz.zoom(1.3)} aria-label="Zoom in" className="h-7 w-7 rounded-md font-semibold hover:bg-white/14">＋</button>
+                  <button onClick={pz.fit} className="h-7 rounded-md px-2 text-[12px] font-semibold hover:bg-white/14">Fit</button>
+                </div>
               )}
               {/* legend */}
               <div className="pointer-events-none absolute bottom-3 left-4 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-black/40 px-3 py-2 text-[11px] text-muted">

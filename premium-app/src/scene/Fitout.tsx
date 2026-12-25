@@ -1,6 +1,6 @@
 // The rest of the Synty POLYGON Office pack: restrooms, the small things that make each room lived-in,
 // the outside of the building, and (only when walking around inside) the ceiling.
-import { WING_END } from '../myoffice/wing';
+import { EAST, EAST_END, outerEast } from '../myoffice/wing';
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -171,20 +171,27 @@ const PILLARS: Item[] = [
 
 // ------------------------------------------------------------------ outside
 const range = (a: number, b: number, step = PIECE) => Array.from({ length: Math.round((b - a) / step) }, (_, i) => a + i * step);
+/** Things on or by the building's east wall are placed for a building that ends at x = 20: with more team rooms they
+ *  move out with the wall (outerEast). */
+const atEastWall = (list: Item[]): Item[] => list.map((it) => {
+  const dx = it[1] > 19.5 ? outerEast(Math.max(-14.9, Math.min(14.9, it[3]))) - 20 : 0;
+  return dx ? [it[0], it[1] + dx, ...it.slice(2)] as unknown as Item : it;
+});
 const OUTSIDE: Item[] = [
   // parapet caps on the outer walls, and on the low front wall
-  ...range(-20, WING_END).map((x): Item => ['B:Roof_Side_01', x, 3.0, -14.93]),
+  ...range(-20, EAST_END).map((x): Item => ['B:Roof_Side_01', x, 3.0, -14.93]),
   ...range(-20, 20).map((x): Item => ['B:Roof_Side_02', x, 3.0, 14.93]),
   ...range(-15, 15).map((z): Item => ['B:Roof_Side_02', -19.93, 3.0, z, -H]),
-  ...range(-2.5, 15).map((z): Item => ['B:Roof_Side_01', 19.93, 3.0, z, -H]),
-  // east wing
-  ...range(-15, -2.5).map((z): Item => ['B:Roof_Side_01', WING_END - 0.07, 3.0, z, -H]),
-  ...range(20, WING_END).map((x): Item => ['B:Roof_Side_02', x, 3.0, -2.57]),
+  ...range(-15, 15).map((z): Item => ['B:Roof_Side_01', outerEast(z + 1) - 0.07, 3.0, z, -H]),
+  // the south side of the columns added to the east
+  ...EAST.flatMap((c) => range(c.minX, c.maxX).map((x): Item => ['B:Roof_Side_02', x, 3.0, c.maxZ - 0.07])),
+  ...atEastWall([
   ['B:Roof_Side_Corner_01', -20, 3.0, -15], ['B:Roof_Side_Corner_01', 20, 3.0, -15], ['B:Roof_Side_Corner_01', -20, 3.0, 15], ['B:Roof_Side_Corner_01', 20, 3.0, 15],
   ['B:Pillar_Exterior_01', -20.05, 0, -15.05], ['B:Pillar_Exterior_04', 20.05, 0, -15.05], ['B:Pillar_Exterior_03', -20.05, 0, 15.05, P], ['B:Pillar_Exterior_02', 20.05, 0, 15.05, P],
   // downpipes
   ['Spouting_01', -20.3, 0, -14.4], ['Spouting_Top_01', -20.3, 0, -14.4], ['Spouting_02', 20.3, 0, -14.4], ['Spouting_Top_01', 20.3, 0, -14.4],
   ['Spouting_03', 20.3, 0, 7.2, P], ['Spouting_Top_01', 20.3, 0, 7.2], ['Spouting_01', -20.3, 0, 4.8], ['Spouting_Top_01', -20.3, 0, 4.8],
+  ]),
 ];
 
 export function Fitout() {
