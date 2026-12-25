@@ -27,7 +27,6 @@ import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, off
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
 import { watchForUpdates, checkUpdate, installUpdate } from './selfupdate.mjs';
-import { servePortal, applyFeedback } from './portal.mjs';
 
 const TOKEN = Buffer.from(ensureToken());
 // The office (premium-app → web-premium) and its models (scripts/synty/premium → assets/synty/premium).
@@ -413,17 +412,6 @@ async function handleApi(req, res, pathname) {
       case '/api/org/office':
         orgEdit.updateOffice(b.patch ?? {});
         return json(res, 200, { ok: true });
-      // feedback from the project portal: written to the file first, then the worker is told (even if telling the worker fails, the feedback is not lost)
-      case '/api/portal/apply': {
-        const p = projects.find((x) => x.id === b.project && !x.error);
-        if (!p) return json(res, 404, { error: 'Project not found' });
-        const { feedback, text } = applyFeedback(p, b.changes);
-        try {
-          const agent = checkAgent(p.id, p.portal.agent);
-          tasks.start(p.id, agent, text);
-          return json(res, 200, { ok: true, feedback, told: (p.people ?? []).find((x) => x.agent === agent)?.name ?? agent });
-        } catch (e) { return json(res, 200, { ok: true, feedback, error: e.message }); }
-      }
       case '/api/conv/new':
         return json(res, 200, { ok: true, ...tasks.newConv(b.project, checkAgent(b.project, b.agent), b.mode) });
       case '/api/conv/fast':
@@ -671,7 +659,6 @@ const server = http.createServer((req, res) => {
     }
     return serveFile(res, PREMIUM_DIR, 'index.html');
   }
-  if (url.pathname.startsWith('/portal/')) return servePortal(res, url.pathname, (id) => projects.find((p) => p.id === id && !p.error));
   if (url.pathname.startsWith('/assets/')) return serveFile(res, PREMIUM_DIR, decodeURIComponent(url.pathname));
   if (url.pathname.startsWith('/models/')) return serveFile(res, designModels(), decodeURIComponent(url.pathname.slice('/models/'.length)));
   res.writeHead(404).end();

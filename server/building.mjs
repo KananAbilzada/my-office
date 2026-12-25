@@ -134,7 +134,7 @@ export function composeBuilding(projects) {
     rooms,
     furniture,
     people,
-    projects: ok.map((p) => ({ id: p.id, room: p.room ?? p.id, ...(p.portal?.dir ? { portal: p.portal.title ?? 'Portal' } : {}) })),
+    projects: ok.map((p) => ({ id: p.id, room: p.room ?? p.id })),
     errors: projects.filter((p) => p.error).map((p) => p.error),
   };
 }

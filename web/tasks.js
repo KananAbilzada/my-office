@@ -97,7 +97,7 @@ export function createTaskUI({ findPerson }) {
     asks: $('tpAsks'), chat: $('tpChat'), history: $('tpHistory'), histCount: $('tpHistCount'),
     form: $('tpForm'), input: $('tpInput'), send: $('tpSend'),
     tabs: [...document.querySelectorAll('.tp-tabs button')],
-    convs: $('tpConvs'), portal: $('tpPortal'),
+    convs: $('tpConvs'),
   };
 
   // ---------- panel width ----------
@@ -380,7 +380,6 @@ export function createTaskUI({ findPerson }) {
     renderAttached();
   }
 
-  let portals = {}; // project → portal name
   let sending = false;
   ui.form.onsubmit = async (e) => {
     e.preventDefault();
@@ -861,11 +860,6 @@ export function createTaskUI({ findPerson }) {
     renderConvs(project, agent, conv);
 
     ui.room.textContent = `${person?.name ?? agent} · ${person?.role ?? ''}`;
-    // if the project has a portal (project.json → "portal"), link to it
-    if (ui.portal) {
-      ui.portal.hidden = !portals[project];
-      if (portals[project]) { ui.portal.href = `/portal/${project}/`; ui.portal.textContent = `${portals[project]} ↗`; }
-    }
     // if a handed-off task is shown, the model comes from its chat (from the transcript, otherwise from the sender's session)
     const shownLog = taskToShow(project, agent, conv);
     const lg = shownLog ? logs[shownLog.id] : null;
@@ -1367,7 +1361,6 @@ export function createTaskUI({ findPerson }) {
         case 'ai-changed': loadAi(); break;
         case 'snapshot': {
           loadAi(); // on page load, and when an open page reconnects after the office restarted
-          portals = Object.fromEntries((msg.config?.projects ?? []).filter((p) => p.portal).map((p) => [p.id, p.portal]));
           const t = msg.tasks ?? {};
           for (const [k, list] of Object.entries(t.chats ?? {})) chats[k.includes('#') ? k : `${k}#1`] = list;
           for (const s of t.states ?? []) states[convKey(s.project, s.agent, (s.conv ??= '1'))] = s;

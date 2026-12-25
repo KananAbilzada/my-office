@@ -84,8 +84,6 @@
   color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
 .tp-tabs button.on { color: var(--ink); border-bottom-color: var(--work); }
-.tp-tabs a { margin-left: auto; align-self: center; color: var(--ink); font-size: 13px; text-underline-offset: 3px; }
-.tp-tabs a[hidden] { display: none; }
 .tp-chat[hidden], .tp-history[hidden] { display: none; }
 .tp-empty { list-style: none; font-size: 14px; color: var(--muted); padding: 10px 2px; }
 .tp-history { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }

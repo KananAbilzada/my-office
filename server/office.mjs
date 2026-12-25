@@ -127,7 +127,7 @@ function setTeamPermissions(project, { allow = [], deny = [], remove_allow = [],
 
 function permissionsTool({ projects, fixedProject, who }) {
   const schema = {
-    ...(fixedProject ? {} : { project: z.string().describe('The project id, e.g. "eastbound"') }),
+    ...(fixedProject ? {} : { project: z.string().describe('The project id, e.g. "demo"') }),
     allow: z.array(z.string()).optional().describe('Rules to add to "allow", e.g. ["Bash", "WebFetch", "mcp__claude-in-chrome"]'),
     deny: z.array(z.string()).optional().describe('Rules to add to "deny", e.g. ["Bash(git push --force *)"]'),
     remove_allow: z.array(z.string()).optional().describe('Rules to take out of "allow"'),

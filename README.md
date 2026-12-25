@@ -105,8 +105,6 @@ YOURS (never in git; updates never touch them)
 office.json                your office: name, your name, the Boss's name, design, model, port
 office/rehber.md           the Boss's rules and routing ({{boss}}, {{owner}} are filled from office.json)
 projects/<id>/project.json a room: its name and its people (name, role, colors, work folder)
-                           optional "portal": { "title", "dir", "agent" }: a local page of the project at /portal/<id>/,
-                           whose feedback goes to that agent
 projects/<id>/agents/*.md  each agent's description, rules and limits (Claude Code sub-agent files)
 workspace/demo-app/        the sample project the Demo Studio works on
 designs/<name>/            your own 3D design packs (see docs/DESIGN.md)
