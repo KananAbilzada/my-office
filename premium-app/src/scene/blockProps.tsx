@@ -1,12 +1,12 @@
 // The "demo" design: when the Synty POLYGON Office props are not installed (design().props is false), <Prop>
 // draws each prop as a few plain boxes instead — a tidy low-poly blockout of the same office. The boxes come from
-// designs/demo/prop-sizes.json (sizes and positions only, measured by scripts/design/prop-sizes.mjs), and the
+// designs/demo/prop-sizes.json (our own shapes, written by scripts/design/demo-shapes.mjs), and the
 // colour from the prop's name (floor, wall, glass, desk, chair, monitor, plant...).
 import { use, useMemo } from 'react';
 import * as THREE from 'three';
 import { liveScreen, type Palette, type PropProps, type ScreenImage } from './assets';
 
-/** [cx, cy, cz, sx, sy, sz, kind?, facing?] — see scripts/design/prop-sizes.mjs. */
+/** [cx, cy, cz, sx, sy, sz, kind?, facing?] — see scripts/design/demo-shapes.mjs. */
 type Part = [number, number, number, number, number, number, ('glass' | 'screen')?, string?];
 interface Entry { size: [number, number, number]; center: [number, number, number]; parts?: Part[]; kids?: string[] }
 
