@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ROOT, agentsDir } from './lib.mjs';
+import { sharedRules, saveRuleTool } from './rules.mjs';
 
 /** The Boss's chat is kept under this "project" name ("office:main"). */
 export const OFFICE_ID = 'office';
@@ -97,7 +98,7 @@ function roster(projects) {
 export function rehberPrompt(projects) {
   let rules = '';
   try { rules = fs.readFileSync(RULES, 'utf8'); } catch {}
-  return `${fillNames(rules).trim()}\n\n${roster(projects)}\n`;
+  return `${[fillNames(rules).trim(), sharedRules(null), roster(projects)].filter(Boolean).join('\n\n')}\n`;
 }
 
 // ---------- team permissions ----------
@@ -174,7 +175,7 @@ export function rehberOptions({ projects, assign }) {
         return { text: `Not sent: ${e.message}`, isError: true };
       }
     },
-  }, permissionsTool({ projects, who: 'the Boss' })];
+  }, permissionsTool({ projects, who: 'the Boss' }), saveRuleTool(projects)];
   return {
     systemPrompt: rehberPrompt(projects),
     officeTools,

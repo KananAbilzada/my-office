@@ -14,7 +14,8 @@ import { claudeAccount } from './providers/accounts.mjs';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
-import { agentsDir, projectDir, MODEL_RE } from './lib.mjs';
+import { agentsDir, MODEL_RE } from './lib.mjs';
+import { userRules, rulesState, rulesNote, helperRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
 
 // What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
 // often come as a thinking block with text in it; private reasoning comes as an empty one, so only blocks with text are shown.
@@ -116,44 +117,6 @@ const LANGUAGE_RULES = `# Language (office rule)
 - When the user writes to you, answer in the language of that message: an Azerbaijani message gets an Azerbaijani answer, an English one an English answer. Look at their latest message each time; a compacted chat or a run of teammate replies before it does not change this. The final result of a task the user gave you is an answer to them too.
 - Everything between workers is in English: ask_teammate requests, your replies to a teammate, sub-agent briefs.
 - A message that says it is from a teammate (for example "💬 Reply from ...") is not from the user and does not set the language.`;
-// Where a lasting rule from the user is written. Without this a Claude worker saves "don't do this" in Claude's auto
-// memory, which belongs to the folder: every worker of the project opens in the same folder and gets the rule too, workers
-// on other AIs never see it, and it stays on this computer only. So: one worker's rule → its own agent file, everyone's →
-// projects/<id>/team-rules.md (not in agents/: every .md there is an agent). The team file's text goes into the instructions
-// of every worker on every message, so nobody has to remember to read it.
-const teamRulesFile = (projectId) => path.join(projectDir(projectId), 'team-rules.md');
-function teamRulesText(projectId) {
-  try { return fs.readFileSync(teamRulesFile(projectId), 'utf8').trim(); } catch { return ''; }
-}
-function userRules(project, agent) {
-  const own = agent && agent !== 'main' ? path.join(agentsDir(project.id), `${agent}.md`) : null;
-  const team = teamRulesFile(project.id);
-  const text = teamRulesText(project.id);
-  return `# Where the user's rules are written (office rule)
-When the user gives a lasting rule ("don't do this any more", "from now on always..."), write it down in the same turn, in exactly one place:
-${own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too.
-` : ''}- For one other worker, named by the user: that worker's agent file in \`${agentsDir(project.id)}\`.
-- For everyone ("nobody should...", "all of you..."): the shared team file, \`${team}\` (create it if it is missing).
-- About the code of one repo (style, architecture, build, tests): that repo's own rules file (AGENTS.md / CLAUDE.md; if one is a link to the other, edit the real file), so it travels with the code.
-- A one-time request ("not now", "skip it this time") is not a rule: do not write it anywhere.
-- Not clear whether it is for you or for everyone: treat it as yours, or ask in one short question.
-How to write it:
-- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If a line on the same subject is already there, change that line. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
-- Never save such a rule in Claude's auto memory (the memory folder with MEMORY.md): the whole team shares it, workers on other AIs do not see it, and it stays on this computer. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
-- You may read and edit these rule files even if your own instructions keep you inside one folder or name another place for the user's rules. Other notes (decisions about the product, accounts, results of finished work) still go where your instructions say.
-- Tell the user in one sentence where you wrote it. Never write passwords, keys or logins into these files.${text ? `
-
-# Team rules (from the user, for everyone on this project)
-${text}` : ''}`;
-}
-// A helper started inside a chat (Claude's Agent tool) does not get the chat's instructions, only its own agent file: the
-// rules are added when it starts. A teammate started this way gets the whole section, any other helper just the team's rules.
-const helperRulesHook = (project) => async (inp) => {
-  const mate = project.people?.some((x) => x.agent === inp.agent_type);
-  const text = teamRulesText(project.id);
-  const additionalContext = mate ? userRules(project, inp.agent_type) : text && `# Team rules (from the user, for everyone on this project)\n${text}`;
-  return additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } } : {};
-};
 const MODES = new Set(['default', 'acceptEdits', 'auto', 'plan']);
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
 // A worker can have several chats (like in Claude): each has its own Claude session and
@@ -249,6 +212,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         askedBy: s.askedBy ?? (s.replyTo ? { agent: s.replyTo.agent, conv: s.replyTo.conv } : null),
         // other chats were merged into this one: their content is told to Claude once with the next message (run())
         carry: s.carry ?? null,
+        // which version of the user's rules the chat has: in its instructions (start), and with later notes (seen) — rules.mjs
+        rules: s.rules ?? null,
         suggestion: s.suggestion ?? null, // Claude's next-message suggestion (placeholder in the input box)
         fromTask: s.fromTask ?? null, // opened from a handed-on task (the sub-agent's transcript)
         account: s.account ?? null, // which AI account the chat's last message went with (run → did the account change)
@@ -273,6 +238,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.replyTo ? { replyTo: s.replyTo } : {}),
         ...(s.askedBy ? { askedBy: s.askedBy } : {}),
         ...(s.carry ? { carry: s.carry } : {}),
+        ...(s.rules ? { rules: s.rules } : {}),
         ...(s.fromTask ? { fromTask: s.fromTask } : {}),
         ...(s.fromSession ? { fromSession: s.fromSession } : {}),
         ...(s.ctx ? { ctx: s.ctx } : {}),
@@ -413,7 +379,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const real = (p) => { try { return fs.realpathSync(p); } catch { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } };
       const dir = fs.realpathSync(agentsDir(c.project));
       const target = real(path.resolve(file));
-      if (target === path.join(fs.realpathSync(projectDir(c.project)), path.basename(teamRulesFile(c.project)))) return true;
+      if (target === real(teamRulesFile(c.project))) return true;
+      if (tool === 'Read' && target === real(OFFICE_RULES_FILE)) return true; // writing it always asks: it is for every room
       const rel = path.relative(dir, target);
       return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep);
     } catch { return false; }
@@ -554,7 +521,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const lost = c.interrupted ?? [];
     const note = lost.length ? `[Office note: the office app restarted while these background agents were running, so they were stopped mid-task. Their work so far is saved. To continue one from where it stopped, use SendMessage with its id (do not start a new agent):\n${lost.map((h) => `- ${h.id}${h.agent ? ` (${h.agent})` : ''}: ${h.description}`).join('\n')}]\n\n` : '';
     const carried = c.carry ?? null;
-    const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + acctNote + note + prompt, images, uuid));
+    // the user's rules that changed after this chat started (its instructions stay as they were then). After going back to an
+    // earlier message a later note may be gone, so everything since the start is sent again
+    const rulesNow = rulesState(project, c.agent);
+    const rulesSeen = fork ? c.rules?.start : c.rules?.seen;
+    const ruleNote = fresh || prompt.startsWith('/') ? '' : rulesNote(project, c.agent, rulesSeen);
+    const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + acctNote + ruleNote + note + prompt, images, uuid));
     const role = project.office ? { body: '', effort: null } : agentPrompt(project.id, c.agent);
     const q = provider.query({
       prompt: input.stream(),
@@ -642,10 +614,13 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       suggestUntil = 0;
       goalIdle = 0; // new message: the goal loop counter starts from zero
       if (c.suggestion) c.suggestion = null; // publishState below
-      if (!input.push(userMessage(next.prompt, next.images, next.uuid))) {
+      // a rule may have changed while this process was open (e.g. the user told it to a teammate)
+      const ruleNote = !c.rules || next.prompt.startsWith('/') ? '' : rulesNote(project, c.agent, c.rules.seen);
+      if (!input.push(userMessage(ruleNote + next.prompt, next.images, next.uuid))) {
         c.queue.push(next); // the process is closing: the message goes with the next process (finally)
         return;
       }
+      if (ruleNote) c.rules.seen = rulesState(project, c.agent);
       if (lead && !c.turn) signal('UserPromptSubmit', { prompt: next.prompt.slice(0, 400) });
       c.turn = true;
       publishState(c);
@@ -677,6 +652,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           if (fork) { c.forkAt = null; save(); } // the fork worked: the next message continues normally in the new session
           if (lost.length) { c.interrupted = c.interrupted.filter((h) => !lost.includes(h)); save(); }
           if (carried && c.carry === carried) { c.carry = null; save(); }
+          if (fresh || ruleNote) { c.rules = { start: fresh ? rulesNow : (c.rules?.start ?? null), seen: rulesNow }; save(); }
         }
         if (m.session_id && m.session_id !== c.sessionId) { c.sessionId = m.session_id; save(); }
         changes.observe(m);
@@ -709,6 +685,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           publishState(c);
           maybeClose();
         } else if (m.type === 'system' && m.subtype === 'compact_boundary') {
+          if (c.rules) c.rules.seen = c.rules.start; // the summary may have dropped the notes about changed rules: they go again
           const pre = m.compact_metadata?.pre_tokens;
           say(c, 'note', `Chat compacted${pre ? ` (${Math.round(pre / 1000)}k tokens)` : ''} · a summary of the older part was kept`);
           c.ctx = null;
