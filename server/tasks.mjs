@@ -106,7 +106,10 @@ Every step you take re-reads this whole chat, so everything you put in it is pai
 - Web pages: read them as text (get_page_text, read_page, find, javascript_tool to pull just the fields you need). Take a screenshot only when you must see how something looks, and not as a routine step after every click or inside every browser_batch.
 - Image-heavy or long browsing work (comparing product photos, checking many listings or videos, scrolling feeds, scraping many pages): give it to a sub-agent (Agent tool) with a clear brief, and have it return a short text result (findings, links, file paths). Its screenshots and images stay in its own context, not here.
 - Do not Read many image files into this chat; look at them in a sub-agent, or describe/compare them with a script.
-- Large command or file output: filter it in the command or a script and print only what you need.`;
+- Large command or file output: filter it in the command or a script and print only what you need.
+- Long material (big design files, specs, long logs, a codebase you do not know yet): give it to a sub-agent, if you have one, and take back a short result. If this chat was compacted twice within about half an hour, too much is being read into it: hand that reading over.
+- Same job: stay in this chat, also after it is compacted. New job: a new chat. When the user starts an unrelated job in a chat that already has a lot in it, do the job, and tell them once, in one short sentence, that a new chat would use fewer tokens. Do not say it for follow-ups to the same work.
+- A job long enough to be compacted more than once: keep a short notes file with what is done, what is left and what the user decided or rejected, and update it after each stage, because a summary of a summary loses details. Put it where the project keeps its notes; if there is no such place, in your temporary folder. Do not commit it unless asked. Read it again after a compaction, and give the user its path when the job ends or moves to a new chat.`;
 // Project workers' instructions also carry this: which language to write in. It is in the system prompt (not only in the
 // agent's own file) so it still holds after a chat is compacted or after a long run of teammate replies.
 const LANGUAGE_RULES = `# Language (office rule)
