@@ -42,8 +42,8 @@ function agentPrompt(projectId, agent) {
   } catch { return none; }
 }
 
-// Non-Claude AIs (Gemini, ChatGPT) introduce themselves by their program's name ("I'm Antigravity"):
-// the worker's office name is not in the agent file but in project.json → people, so it is written at the start of the instructions
+// The worker's office name is not in the agent file but in project.json → people, so it is written at the start of the
+// instructions. Without it an AI introduces itself by its program's name ("I'm Claude", "I'm Antigravity").
 function identityOf(project, agent) {
   const who = !project.office && project.people?.find((x) => x.agent === agent);
   if (!who?.name) return '';
@@ -530,7 +530,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         promptSuggestions: true,
         // the office's own chats (Boss) are not a project agent: sessionOptions gives the instructions
         // Project workers: Claude Code's full instructions, with the agent's own file at the end (see agentPrompt)
-        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [CONTEXT_RULES, LANGUAGE_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
+        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [c.agent === 'main' ? '' : identityOf(project, c.agent), CONTEXT_RULES, LANGUAGE_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // for non-Claude providers: the worker's instructions, name and office events (in Claude, systemPrompt and hooks do this)
