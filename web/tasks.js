@@ -638,20 +638,32 @@ export function createTaskUI({ findPerson }) {
     disabled_by_env: 'turned off by an environment variable', sdk_opt_in_required: 'not enabled in the Agent SDK', pending: 'checking…', unknown: 'unknown reason',
   };
   let fastBusy = false; // request in flight: a second click must not flip the state back
+  // the model the chat's next message goes to; Claude's own model list says which models have fast mode (no list yet: null)
+  const fastModel = (st) => {
+    const byId = (id) => id && claudeModels.find((x) => x.id === id.replace(/\[.*\]$/, ''));
+    return claudeModels.some((x) => x.fast) ? byId(st.pick || st.ownModel) ?? byId(st.model) ?? null : null;
+  };
+  const noFast = (st) => { const m = fastModel(st); return !!m && !m.fast; }; // this model has no fast mode
   // task: viewing a handed-off task — it has no chat of its own, the open chat's ⚡ doesn't apply to it
   function renderFast(st, task) {
     if (!ui.fast) return;
-    const on = !task && !!st.fast;
+    // the model has no fast mode: the button is off and disabled; the choice is kept for a model that has it
+    const model = fastModel(st), noModel = !task && noFast(st);
+    const on = !task && !noModel && !!st.fast;
     ui.fast.hidden = tab !== 'chat' || st.caps?.fast === false; // ⚡ belongs to a chat, not to the Tasks list
     ui.fast.setAttribute('aria-pressed', String(on));
-    ui.fast.disabled = task || fastBusy;
+    ui.fast.disabled = task || noModel || fastBusy;
     // turned on, but Claude says "not working": the button is dimmed, the reason is in the title
     // (sdk_opt_in_required — a stale answer from before ⚡ was turned on, refreshed on the next message)
-    const blocked = on && st.fastState && st.fastState !== 'on' && st.fastWhy !== 'sdk_opt_in_required';
+    const blocked = on && (!!st.fastNote || (st.fastState && st.fastState !== 'on' && st.fastWhy !== 'sdk_opt_in_required'));
+    const why = st.fastState === 'cooldown' ? 'short pause due to limits (comes back on its own)'
+      : st.fastState !== 'on' && st.fastWhy ? FAST_WHY[st.fastWhy] ?? st.fastWhy
+      : st.fastNote ?? (model ? 'unknown reason' : FAST_WHY.model_not_allowed); // off without a reason: the model doesn't have it
     ui.fast.classList.toggle('warn', !!blocked);
     ui.fast.title = task ? 'Fast mode is turned on per chat. This is a handed-off task'
+      : noModel ? `Fast mode is not available for ${model.name}${st.fast ? '. It turns on again when you pick a model that has it' : ''}`
       : !on ? 'Fast mode: off in this chat — click for faster replies (costs more)'
-      : blocked ? `Fast mode is on, but not working: ${st.fastState === 'cooldown' ? 'short pause due to limits (comes back on its own)' : FAST_WHY[st.fastWhy] ?? st.fastWhy ?? 'unknown reason'}`
+      : blocked ? `Fast mode is on, but not working: ${why}`
       : `Fast mode: on in this chat only${st.fastState === 'on' ? '' : ' — from the next message'} (click to turn off)`;
   }
   if (ui.fast) ui.fast.onclick = async () => {
@@ -703,7 +715,7 @@ export function createTaskUI({ findPerson }) {
     ui.convs.replaceChildren(...list.map((s) => {
       const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${s.running ? ' running' : ''}`);
       b.type = 'button';
-      b.title = `${s.title || 'New chat'}${s.running ? ' — working' : ''}${s.fast ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
+      b.title = `${s.title || 'New chat'}${s.running ? ' — working' : ''}${s.fast && !noFast(s) ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
       if (s.running) b.append(el('i', 'tp-conv-dot'));
       // this chat has a question/permission waiting for an answer
       const waiting = [...asks.values()].filter(({ req }) => req.project === project && req.conv === s.conv && askOwner(req) === s.agent);
@@ -713,7 +725,7 @@ export function createTaskUI({ findPerson }) {
         b.title += ` — ${waiting.length} waiting for an answer`;
       }
       b.append(el('span', null, s.title || 'New chat'));
-      if (s.fast) b.append(el('span', null, '⚡')); // fast mode is on in this very chat
+      if (s.fast && !noFast(s)) b.append(el('span', null, '⚡')); // fast mode is on in this very chat
       if (s.conv === conv && !s.running) {
         const x = el('span', 'tp-conv-x', '✕');
         x.title = 'Delete this chat';

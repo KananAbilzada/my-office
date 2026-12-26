@@ -31,6 +31,7 @@
 .tp-fast svg { stroke-width: 1.8; }
 .tp-tools .tp-fast[aria-pressed="true"] { color: #f59e0b; border-color: rgba(245, 158, 11, 0.6); background: rgba(245, 158, 11, 0.12); }
 .tp-fast[aria-pressed="true"] svg { fill: currentColor; }
+.tp-tools .tp-fast:disabled { opacity: 0.4; cursor: default; }
 .tp-tools .tp-fast.warn { color: #9ca3af; border-style: dashed; }
 .tp-asks:empty { display: none; }
 .tp-asks { display: grid; gap: 8px; }
@@ -132,6 +133,7 @@
 .task-panel .tp-form button { background: #4f6bed; border-color: #4f6bed; color: #fff; }
 .task-panel .tp-tools select option { background: #11141c; color: var(--ink); }
 .task-panel .tp-tools .tp-fast[aria-pressed="true"] { color: #fbbf24; border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.12); }
+.task-panel .tp-tools .tp-fast.warn[aria-pressed="true"] { color: #9ca3af; border-color: rgba(156, 163, 175, 0.5); background: rgba(255, 255, 255, 0.07); } /* on, but not working */
 .task-panel .tp-tools .danger { color: #f87171; border-color: rgba(248, 113, 113, 0.45); }
 .task-panel .tp-tabs button.on { color: var(--ink); }
 .person-cards .ask-card { background: rgba(17, 20, 28, 0.96); color: var(--ink); border: 1px solid var(--line); }

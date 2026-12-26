@@ -315,7 +315,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     // pick: the model picked in the panel for this chat (null — the agent's own model); ownModel: the model used if nothing is picked
     pick: c.pick ?? null, ownModel: modelFor(c) ?? defaults().model ?? null,
     // fast: ⚡ is on in the panel; fastState/fastWhy: the real state Claude reports (on/off/cooldown and why it isn't working)
-    fast: !!c.fast, fastState: c.fastState ?? null, fastWhy: c.fastWhy ?? null,
+    // fastNote: Claude refused fast mode for the last reply (e.g. out of usage credits); fastState stays "on" then
+    fast: !!c.fast, fastState: c.fastState ?? null, fastWhy: c.fastWhy ?? null, fastNote: c.fastNote ?? null,
     // provider: the AI the next message goes to; caps: what it can do (the panel hides buttons it lacks)
     provider: providerOf(modelOf(c)).id, caps: providerOf(modelOf(c)).caps,
     // context: tokens re-read on every call (each step costs more as it grows); compacted at compactAt
@@ -619,6 +620,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     };
 
     let stoppedLast = false; // the last reply was stopped with ■
+    let fastRefused = false; // Claude refused fast mode during this reply
     let started = false; // Claude opened the session (even if stopped, the next message continues in the same chat)
     try {
       for await (const m of q) {
@@ -635,6 +637,15 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           c.fastState = m.fast_mode_state ?? null;
           c.fastWhy = m.fast_mode_disabled_reason ?? null;
           publishState(c);
+        }
+        // refused for credits or account reasons: Claude says it only in a notification, once per reply ("Fast mode disabled · Out of usage credits")
+        if (m.type === 'system' && m.subtype === 'notification' && (m.key === 'fast-mode-overage-rejected' || /^Fast mode disabled/.test(m.text ?? ''))) {
+          fastRefused = true;
+          const note = String(m.text ?? '').replace(/^Fast mode disabled\W*/, '').slice(0, 200) || 'refused by Claude';
+          if (note !== c.fastNote) { c.fastNote = note; publishState(c); }
+        } else if (m.type === 'result') {
+          if (!fastRefused && c.fastNote) { c.fastNote = null; publishState(c); } // a whole reply without a refusal: it works again
+          fastRefused = false;
         }
         if (m.type === 'rate_limit_event') {
           const i = m.rate_limit_info ?? {};
@@ -1121,6 +1132,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const c = conv(projectId, agent, convId);
       if ((c.pick ?? null) === (model ?? null)) return { conv: c.id };
       c.pick = model ?? null;
+      c.fastState = c.fastWhy = c.fastNote = null; // they were about the previous model
       c.limitBack = null; // picked by hand: the office no longer moves it back after a limit
       const name = modelOf(c) ?? 'default model';
       say(c, 'note', `🧠 Model: ${name}${model ? '' : ' (the worker\'s own model)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
@@ -1145,8 +1157,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       on = !!on;
       if (!!c.fast === on) return { conv: c.id };
       c.fast = on;
+      c.fastNote = null;
       if (c.running) await c.running.applyFlagSettings({ fastMode: on ? true : null }).catch((e) => say(c, 'note', `⚠ Fast mode did not change: ${e.message}`));
-      say(c, 'note', on ? '⚡ Fast mode on' : 'Fast mode off');
+      // the model may have no fast mode (e.g. Opus 5.6): the note says so
+      const id = (modelOf(c) ?? c.model ?? '').replace(/\[.*\]$/, '');
+      const model = on && providerOf(id).id === 'claude' ? (await PROVIDERS.claude.models()).find((m) => m.id === id) : null;
+      say(c, 'note', !on ? 'Fast mode off' : model && !model.fast ? `⚡ Fast mode on, but not available for ${model.name}` : '⚡ Fast mode on');
       save();
       publishState(c);
       return { conv: c.id };

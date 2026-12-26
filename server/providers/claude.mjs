@@ -32,10 +32,10 @@ async function readModels() {
       q.supportedModels(),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Claude did not respond')), 15_000); }),
     ]);
-    const models = new Map(); // full model id → name; "default" only repeats one of the others
+    const models = new Map(); // full model id → name (fast: the model has fast mode); "default" only repeats one of the others
     for (const m of list) {
       const id = m.resolvedModel ?? m.value;
-      if (m.value !== 'default' && id.startsWith('claude-') && !models.has(id)) models.set(id, { id, name: modelName(id, m.displayName) });
+      if (m.value !== 'default' && id.startsWith('claude-') && !models.has(id)) models.set(id, { id, name: modelName(id, m.displayName), ...(m.supportsFastMode ? { fast: true } : {}) });
     }
     if (!models.size) throw new Error('Claude returned no models');
     return [...models.values()];
