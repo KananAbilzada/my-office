@@ -14,7 +14,7 @@ import { claudeAccount } from './providers/accounts.mjs';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
-import { agentsDir, MODEL_RE } from './lib.mjs';
+import { agentsDir, projectDir, MODEL_RE } from './lib.mjs';
 
 // What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
 // often come as a thinking block with text in it; private reasoning comes as an empty one, so only blocks with text are shown.
@@ -116,6 +116,44 @@ const LANGUAGE_RULES = `# Language (office rule)
 - When the user writes to you, answer in the language of that message: an Azerbaijani message gets an Azerbaijani answer, an English one an English answer. Look at their latest message each time; a compacted chat or a run of teammate replies before it does not change this. The final result of a task the user gave you is an answer to them too.
 - Everything between workers is in English: ask_teammate requests, your replies to a teammate, sub-agent briefs.
 - A message that says it is from a teammate (for example "💬 Reply from ...") is not from the user and does not set the language.`;
+// Where a lasting rule from the user is written. Without this a Claude worker saves "don't do this" in Claude's auto
+// memory, which belongs to the folder: every worker of the project opens in the same folder and gets the rule too, workers
+// on other AIs never see it, and it stays on this computer only. So: one worker's rule → its own agent file, everyone's →
+// projects/<id>/team-rules.md (not in agents/: every .md there is an agent). The team file's text goes into the instructions
+// of every worker on every message, so nobody has to remember to read it.
+const teamRulesFile = (projectId) => path.join(projectDir(projectId), 'team-rules.md');
+function teamRulesText(projectId) {
+  try { return fs.readFileSync(teamRulesFile(projectId), 'utf8').trim(); } catch { return ''; }
+}
+function userRules(project, agent) {
+  const own = agent && agent !== 'main' ? path.join(agentsDir(project.id), `${agent}.md`) : null;
+  const team = teamRulesFile(project.id);
+  const text = teamRulesText(project.id);
+  return `# Where the user's rules are written (office rule)
+When the user gives a lasting rule ("don't do this any more", "from now on always..."), write it down in the same turn, in exactly one place:
+${own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too.
+` : ''}- For one other worker, named by the user: that worker's agent file in \`${agentsDir(project.id)}\`.
+- For everyone ("nobody should...", "all of you..."): the shared team file, \`${team}\` (create it if it is missing).
+- About the code of one repo (style, architecture, build, tests): that repo's own rules file (AGENTS.md / CLAUDE.md; if one is a link to the other, edit the real file), so it travels with the code.
+- A one-time request ("not now", "skip it this time") is not a rule: do not write it anywhere.
+- Not clear whether it is for you or for everyone: treat it as yours, or ask in one short question.
+How to write it:
+- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If a line on the same subject is already there, change that line. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
+- Never save such a rule in Claude's auto memory (the memory folder with MEMORY.md): the whole team shares it, workers on other AIs do not see it, and it stays on this computer. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
+- You may read and edit these rule files even if your own instructions keep you inside one folder or name another place for the user's rules. Other notes (decisions about the product, accounts, results of finished work) still go where your instructions say.
+- Tell the user in one sentence where you wrote it. Never write passwords, keys or logins into these files.${text ? `
+
+# Team rules (from the user, for everyone on this project)
+${text}` : ''}`;
+}
+// A helper started inside a chat (Claude's Agent tool) does not get the chat's instructions, only its own agent file: the
+// rules are added when it starts. A teammate started this way gets the whole section, any other helper just the team's rules.
+const helperRulesHook = (project) => async (inp) => {
+  const mate = project.people?.some((x) => x.agent === inp.agent_type);
+  const text = teamRulesText(project.id);
+  const additionalContext = mate ? userRules(project, inp.agent_type) : text && `# Team rules (from the user, for everyone on this project)\n${text}`;
+  return additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } } : {};
+};
 const MODES = new Set(['default', 'acceptEdits', 'auto', 'plan']);
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
 // A worker can have several chats (like in Claude): each has its own Claude session and
@@ -364,22 +402,25 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   }
 
   // The project's .claude/agents is a symlink into the office (projects/<id>/agents), so Claude sees those files as
-  // outside the project and asks even in auto / acceptEdits. In those modes the team's own agent files are allowed.
+  // outside the project and asks even in auto / acceptEdits. In those modes the team's own agent files and its shared
+  // team-rules.md (see userRules) are allowed; reading them is allowed in every mode, they are in the instructions anyway.
   const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-  function ownAgentFile(c, input) {
-    if (c.mode !== 'auto' && c.mode !== 'acceptEdits') return false;
+  function ownRuleFile(c, tool, input) {
+    if (tool !== 'Read' && !(EDIT_TOOLS.has(tool) && (c.mode === 'auto' || c.mode === 'acceptEdits'))) return false;
     const file = input?.file_path ?? input?.notebook_path;
     if (typeof file !== 'string' || !file.endsWith('.md')) return false;
     try {
       const real = (p) => { try { return fs.realpathSync(p); } catch { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } };
       const dir = fs.realpathSync(agentsDir(c.project));
-      const rel = path.relative(dir, real(path.resolve(file)));
+      const target = real(path.resolve(file));
+      if (target === path.join(fs.realpathSync(projectDir(c.project)), path.basename(teamRulesFile(c.project)))) return true;
+      const rel = path.relative(dir, target);
       return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep);
     } catch { return false; }
   }
 
   function ask(c, tool, input, opts) {
-    if (EDIT_TOOLS.has(tool) && ownAgentFile(c, input)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    if (ownRuleFile(c, tool, input)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
     return new Promise((resolve) => {
       const id = crypto.randomUUID();
       const asker = toolOwner.get(opts.toolUseID) ?? (opts.agentID && agentType.get(opts.agentID)) ?? c.agent;
@@ -530,12 +571,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         promptSuggestions: true,
         // the office's own chats (Boss) are not a project agent: sessionOptions gives the instructions
         // Project workers: Claude Code's full instructions, with the agent's own file at the end (see agentPrompt)
-        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [c.agent === 'main' ? '' : identityOf(project, c.agent), CONTEXT_RULES, LANGUAGE_RULES, role.body].filter(Boolean).join('\n\n') } } : {}),
+        ...(!project.office ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [c.agent === 'main' ? '' : identityOf(project, c.agent), CONTEXT_RULES, LANGUAGE_RULES, userRules(project, c.agent), role.body].filter(Boolean).join('\n\n') } } : {}),
         permissionMode: c.mode,
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // for non-Claude providers: the worker's instructions, name and office events (in Claude, systemPrompt and hooks do this)
         ...(provider.id !== 'claude' ? {
-          instructions: [identityOf(project, c.agent), ...(project.office ? [] : [CONTEXT_RULES, LANGUAGE_RULES]), role.body].filter(Boolean).join('\n\n'),
+          instructions: [identityOf(project, c.agent), ...(project.office ? [] : [CONTEXT_RULES, LANGUAGE_RULES, userRules(project, c.agent)]), role.body].filter(Boolean).join('\n\n'),
           agentName: `${project.id}-${c.agent}`,
           ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
         } : {}),
@@ -548,7 +589,11 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(effortOf(c) ? { effort: effortOf(c) } : {}),
         // Claude in Chrome (your Chrome browser): like "claude --chrome" in the terminal — in every chat, Boss and helpers included.
         // turned off with office.json → "chrome": false
-        ...(defaults().chrome !== false ? { extraArgs: { chrome: null }, hooks: chromeTabHooks() } : {}),
+        ...(defaults().chrome !== false ? { extraArgs: { chrome: null } } : {}),
+        hooks: {
+          ...(defaults().chrome !== false ? chromeTabHooks() : {}),
+          ...(!project.office ? { SubagentStart: [{ hooks: [helperRulesHook(project)] }] } : {}),
+        },
         // Claude's own timers (CronCreate, /loop) live only while the process is open; an office chat closes after each reply,
         // so they never fire. Waiting for a plan limit is the server's job (limit → resume)
         disallowedTools: ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup'],

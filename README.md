@@ -106,6 +106,7 @@ office.json                your office: name, your name, the Boss's name, design
 office/rehber.md           the Boss's rules and routing ({{boss}}, {{owner}} are filled from office.json)
 projects/<id>/project.json a room: its name and its people (name, role, colors, work folder)
 projects/<id>/agents/*.md  each agent's description, rules and limits (Claude Code sub-agent files)
+projects/<id>/team-rules.md  rules for everyone in that room (workers write them here when you say "nobody should...")
 workspace/demo-app/        the sample project the Demo Studio works on
 designs/<name>/            your own 3D design packs (see docs/DESIGN.md)
 .runtime/                  chats, history, tokens, links to your project folders
