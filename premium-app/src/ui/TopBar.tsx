@@ -88,7 +88,7 @@ function RestartServer() {
   );
 }
 
-type Version = { clone: boolean; version?: string | null; offline?: boolean; label: string | null };
+type Version = { clone: boolean; number?: string; next?: string | null; version?: string | null; offline?: boolean; label: string | null };
 
 /** The office's version, for the Update button and Settings → Version. An update is `git pull`; then the office installs what
  *  changed and restarts by itself. It looks for one when the page opens, when the office has restarted and on ↻ in Settings,
@@ -155,9 +155,10 @@ function useUpdate() {
 type Update = ReturnType<typeof useUpdate>;
 
 /** Shown only when GitHub has a newer version: one click installs it. */
-function UpdateOffice({ state, running, news, busy, error, install }: Update) {
+function UpdateOffice({ state, running, news, busy, error, version, install }: Update) {
   if (state === 'none') return null;
-  const label = { available: 'Update', pulling: 'Downloading…', waiting: busy ? 'Waiting…' : 'Updating…', restarting: 'Installing…', error: 'Update' }[state];
+  const update = version?.next ? `Update ${version.next}` : 'Update';
+  const label = { available: update, pulling: 'Downloading…', waiting: busy ? 'Waiting…' : 'Updating…', restarting: 'Installing…', error: update }[state];
   return (
     <div className="group relative">
       <button onClick={install} disabled={running}
@@ -167,7 +168,7 @@ function UpdateOffice({ state, running, news, busy, error, install }: Update) {
       <div role="status" className={`panel absolute right-0 top-11 z-50 w-72 p-3 text-[12px] transition-opacity ${running || state === 'error' ? '' : 'pointer-events-none opacity-0 group-hover:opacity-100'}`}>
         {state === 'available' && (
           <>
-            <div className="mb-1 font-semibold">A new version is ready</div>
+            <div className="mb-1 font-semibold">{version?.next ? `Version ${version.next} is ready` : 'A new version is ready'}{version?.next && version.number && <span className="font-normal text-muted"> · you have {version.number}</span>}</div>
             <ul className="mb-1.5 list-disc pl-4 text-muted">{news.map((n, i) => <li key={i}>{n}</li>)}</ul>
             <div className="text-muted">Click to install it. Your agents, projects and chats stay as they are.</div>
           </>
@@ -195,10 +196,10 @@ function VersionRow({ state, running, version, checking, check, install }: Updat
     : ['✓ Up to date', 'This is the newest version'];
   return (
     <div className="mt-2 flex items-center justify-between gap-2 whitespace-nowrap">
-      <span title={version.version ? `This version is from ${version.version}` : undefined}>Version{date && <span className="text-muted"> · {date}</span>}</span>
+      <span title={version.version ? `This version is from ${version.version}` : undefined}>Version{version.number ? ` ${version.number}` : date && <span className="text-muted"> · {date}</span>}</span>
       <div className="flex items-center gap-1">
         {isNew && version.clone
-          ? <button onClick={install} className="rounded-md bg-emerald-400/15 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-400/25" title="Install the new version">⬆ Update</button>
+          ? <button onClick={install} className="rounded-md bg-emerald-400/15 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-400/25" title="Install the new version">⬆ Update{version.next && ` ${version.next}`}</button>
           : <span className={text.startsWith('✓') ? 'text-emerald-300' : 'text-muted'} title={tip}>{text}</span>}
         {version.clone && !isNew && !running && (
           <button onClick={check} disabled={checking} aria-label="Check for a new version" title="Check for a new version"

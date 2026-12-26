@@ -143,7 +143,7 @@ Several offices on one computer are fine: each folder gets its own service name,
 
 When there is a new version, the office shows a green **⬆ Update** button at the top right. Click it: that is all, no terminal needed. Hover over it to see what is new. The office looks for a new version when it starts and when you open or reload the page, never on a timer.
 
-**⚙ → Version** always shows where you are: `✓ Up to date`, or the same **⬆ Update** button. ↻ next to it looks for a new version now.
+**⚙ → Version** always shows where you are: the version number (such as `1.2.0`) and `✓ Up to date`, or the same **⬆ Update** button. ↻ next to it looks for a new version now.
 
 The same from a terminal:
 

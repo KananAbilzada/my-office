@@ -15,6 +15,7 @@ Open an **issue** (Bug report or Feature request). Screenshots and the steps to 
 - **No personal data**: never commit your `office.json`, your `office/`, `projects/`, `workspace/`, `.runtime/`, tokens, emails or paths from your computer.
 - **No paid or licensed 3D models**: only `designs/demo` is in git. See [docs/DESIGN.md](docs/DESIGN.md).
 - **Keep it usable without coding**: if you add a feature, make it reachable from the office page, the 🕸 Map or `npm run office`, and document it in the README.
+- **Raise the version**: an engine change raises the number in `server/version.mjs`: patch for a fix, minor for a new feature, major when users must know or do something. The first line of the commit is what users read on the Update button.
 - **Security stays**: the server listens on 127.0.0.1 only, checks Host/Origin and sends no CORS headers. Don't weaken that.
 
 ### Where things are

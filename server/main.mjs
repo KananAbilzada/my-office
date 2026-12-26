@@ -27,6 +27,7 @@ import { OFFICE_ID, officeProject, rehberOptions, workerOptions, agentModel, off
 import { buildOrg } from './org.mjs';
 import * as orgEdit from './orgedit.mjs';
 import { watchForUpdates, checkUpdate, installUpdate } from './selfupdate.mjs';
+import { VERSION } from './version.mjs';
 
 const TOKEN = Buffer.from(ensureToken());
 // The office (premium-app → web-premium) and its models (scripts/synty/premium → assets/synty/premium).
@@ -351,7 +352,7 @@ async function handleApi(req, res, pathname) {
       // the Update button: is there a new version on GitHub, and `git pull` it (the office then restarts by itself)
       case '/api/update':
         // office.json → "versionLabel": what Settings shows for an office that does not update from GitHub
-        return json(res, 200, { ...(canRestart ? await checkUpdate() : { clone: false, available: false, pending: false, news: [] }), label: officeSettings().versionLabel ?? null });
+        return json(res, 200, { ...(canRestart ? await checkUpdate() : { clone: false, number: VERSION, available: false, pending: false, news: [] }), label: officeSettings().versionLabel ?? null });
       case '/api/update/install':
         if (!canRestart) return json(res, 400, { error: 'Started without server/server.mjs: update it there.' });
         await installUpdate();

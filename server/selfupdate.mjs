@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { ROOT } from './lib.mjs';
 import { restoreLocks } from './prepare.mjs';
+import { VERSION } from './version.mjs';
 
 const GIT = path.join(ROOT, '.git');
 const ENGINE = /^(server|web|premium-app|designs\/demo)\/|^package(-lock)?\.json$/;
@@ -26,12 +27,12 @@ const git = (...args) => new Promise((resolve, reject) => execFile('git', args, 
 const isClone = () => fs.existsSync(GIT);
 
 let checking = null, pulled = false;
-/** Is there a newer version on GitHub? → { clone, version, offline, available, pending, news }.
- *  version: the date of the version in use. offline: GitHub did not answer, so "up to date" is not certain.
+/** Is there a newer version on GitHub? → { clone, number, next, version, offline, available, pending, news }.
+ *  number: the version in use (1.2.0). next: the number on GitHub, null if it is the same. version: the date of the version in use. offline: GitHub did not answer, so "up to date" is not certain.
  *  pending: pulled, the restart is still to come. */
 export function checkUpdate() {
   return (checking ??= (async () => {
-    const none = { clone: isClone(), version: null, offline: false, available: false, pending: pulled, news: [] };
+    const none = { clone: isClone(), number: VERSION, next: null, version: null, offline: false, available: false, pending: pulled, news: [] };
     if (!none.clone || pulled) return none;
     try {
       none.version = await git('log', '-1', '--format=%cs');
@@ -40,7 +41,8 @@ export function checkUpdate() {
       await git('fetch', '--quiet').catch(() => { none.offline = true; }); // what the last look found still counts
       if (!(await git('diff', '--name-only', 'HEAD...@{u}')).split('\n').some((f) => ENGINE.test(f))) return none;
       const news = (await git('log', '--no-merges', '--format=%s', '-n', '8', 'HEAD..@{u}')).split('\n').filter(Boolean);
-      return { ...none, available: true, news };
+      const there = /VERSION = '([\d.]+)'/.exec(await git('show', '@{u}:server/version.mjs').catch(() => ''))?.[1];
+      return { ...none, available: true, news, next: there && there !== VERSION ? there : null };
     } catch { return { ...none, offline: true }; }
   })().finally(() => { checking = null; }));
 }
