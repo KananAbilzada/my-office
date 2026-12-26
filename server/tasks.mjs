@@ -16,6 +16,15 @@ import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
 import { agentsDir, MODEL_RE } from './lib.mjs';
 
+// What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
+// often come as a thinking block with text in it; private reasoning comes as an empty one, so only blocks with text are shown.
+const spokenText = (content) => content.map((b) => (b.type === 'text' ? b.text : b.type === 'thinking' ? b.thinking : '')?.trim())
+  .filter(Boolean).join('\n\n');
+
+// goes with a message written while a reply is being written (not shown in the chat)
+const ANSWER_FIRST_NOTE = '(Office note, not written by the user: this message arrived while you are working. Before your next tool call, answer it in a normal text reply: a question gets its answer, a request a short confirmation. Then go on with the work, unless the message says to stop or change it.)';
+const withAnswerFirst = (prompt) => (prompt.startsWith('/') ? prompt : `${prompt}\n\n${ANSWER_FIRST_NOTE}`);
+
 // The worker should work like Claude in the terminal / Claude app: Claude Code's full system prompt + the agent's own file.
 // If no systemPrompt is given in the SDK, a short "You are a Claude agent..." line goes instead of Claude Code's prompt;
 // and the `agent` option puts the agent file IN PLACE OF Claude Code's prompt (like "claude --agent" in the terminal).
@@ -651,7 +660,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
             const ctx = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
             if (ctx && Math.abs(ctx - (c.ctx ?? 0)) >= 2000) { c.ctx = ctx; publishState(c); }
           }
-          const text = m.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+          const text = spokenText(m.message.content);
           // the sign-in expired or the account was signed out: Claude writes this as an English "reply", then the process exits with code 1
           if (AUTH_ERRORS.has(m.error)) { authFailed = true; say(c, 'error', AUTH_TEXT); }
           // the plan limit ("You've hit your limit · resets 3am") or Claude overloaded after its own retries: not a reply
@@ -988,7 +997,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         say(c, 'user', display, { uuid, ...extra, ...(c.turn ? { steer: 'pending' } : {}), ...shown(images) });
         // Claude often sets aside a message read mid-reply with "I'll look later" and the question goes unanswered.
         // So we add an instruction to the message (not shown in the chat): answer the question/request right away, before the next tool.
-        c.send({ prompt, images, uuid });
+        c.send({ prompt: c.turn ? withAnswerFirst(prompt) : prompt, images, uuid });
         return { queued: false, steer: !!c.turn, conv: c.id };
       }
       if (c.running) {

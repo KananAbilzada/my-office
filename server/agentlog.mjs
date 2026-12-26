@@ -232,6 +232,8 @@ export function readAgentLog(toolUseId, session) {
     if (e.message?.model && e.message.model !== '<synthetic>') model = e.message.model;
     for (const b of Array.isArray(content) ? content : []) {
       if (b.type === 'text' && b.text?.trim()) push({ role: 'assistant', text: cut(b.text, 40_000), t });
+      // short notes between tool calls come as a thinking block with text (private reasoning comes empty)
+      else if (b.type === 'thinking' && b.thinking?.trim()) push({ role: 'assistant', text: cut(b.thinking.trim(), 40_000), t });
       else if (b.type === 'tool_use') push({ role: 'tools', tools: [toolLine(b.name, b.input)], t });
     }
   }
