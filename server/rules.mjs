@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ROOT, agentsDir, projectDir } from './lib.mjs';
+import { memoryRules, memoryIndex } from './memory.mjs';
 
 export const teamRulesFile = (projectId) => path.join(projectDir(projectId), 'team-rules.md');
 export const OFFICE_RULES_FILE = path.join(ROOT, 'office', 'office-rules.md');
@@ -46,13 +47,14 @@ ${own ? `- For you only ("don't do X", said to you): your own agent file, \`${ow
 - Not clear whether it is for you or for everyone: treat it as yours, or ask in one short question.
 How to write it:
 - Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If a line on the same subject is already there, change that line. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
-- Never save such a rule in Claude's auto memory (the memory folder with MEMORY.md): the whole team shares it, workers on other AIs do not see it, and it stays on this computer. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
+- Never save such a rule in memory (the folder with MEMORY.md): memory is for facts, and the whole team reads it. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
 - You may read and edit these rule files even if your own instructions keep you inside one folder or name another place for the user's rules. Other notes (decisions about the product, accounts, results of finished work) still go where your instructions say.
 - Tell the user in one sentence where you wrote it. Never write passwords, keys or logins into these files.`;
 }
 
-/** A project worker's part of the instructions: where rules are written + the shared rules themselves. */
-export const userRules = (project, agent) => [whereToWrite(project, agent), sharedRules(project)].filter(Boolean).join('\n\n');
+/** A project worker's part of the instructions: where rules and facts are written + the shared rules themselves.
+ *  index: with the memory index too (a Claude chat loads it itself). */
+export const userRules = (project, agent, { index = false } = {}) => [whereToWrite(project, agent), memoryRules(project), sharedRules(project), index ? memoryIndex(project) : ''].filter(Boolean).join('\n\n');
 
 // ---------- rules that changed after a chat started ----------
 const hash = (text) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
@@ -63,7 +65,7 @@ const ownFile = (project, agent) => (project.office ? (agent === 'main' ? BOSS_F
 export function rulesState(project, agent) {
   const own = ownFile(project, agent);
   return {
-    how: project.office ? '' : hash(whereToWrite(project, agent)),
+    how: project.office ? '' : hash(whereToWrite(project, agent) + memoryRules(project)),
     shared: hash(sharedRules(project)),
     own: own ? hash(project.office ? sectionOf(own) : read(own)) : '',
   };
@@ -74,7 +76,7 @@ export function rulesNote(project, agent, seen) {
   const now = rulesState(project, agent);
   const shared = sharedRules(project);
   const parts = [];
-  if (now.how !== (seen?.how ?? '')) parts.push(whereToWrite(project, agent));
+  if (now.how !== (seen?.how ?? '')) parts.push(whereToWrite(project, agent), memoryRules(project));
   if (now.shared !== (seen?.shared ?? hash(''))) parts.push(shared || 'There are no office or team rules any more: the earlier ones were taken back.');
   if (project.office) {
     if (now.own && now.own !== (seen?.own ?? hash(''))) parts.push(sectionOf(BOSS_FILE) || 'The user took back the rules given to you.');
@@ -88,7 +90,7 @@ export function rulesNote(project, agent, seen) {
 // rules are added when it starts. A teammate started this way gets the whole section, any other helper just the shared rules.
 export const helperRulesHook = (project) => async (inp) => {
   const mate = project.people?.some((x) => x.agent === inp.agent_type);
-  const additionalContext = mate ? userRules(project, inp.agent_type) : sharedRules(project);
+  const additionalContext = mate ? userRules(project, inp.agent_type, { index: true }) : sharedRules(project);
   return additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } } : {};
 };
 

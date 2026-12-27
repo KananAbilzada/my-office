@@ -16,6 +16,7 @@ import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
 import { agentsDir, MODEL_RE } from './lib.mjs';
 import { userRules, rulesState, rulesNote, helperRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
+import { ensureMemory, isMemoryNote } from './memory.mjs';
 
 // What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
 // often come as a thinking block with text in it; private reasoning comes as an empty one, so only blocks with text are shown.
@@ -369,7 +370,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
 
   // The project's .claude/agents is a symlink into the office (projects/<id>/agents), so Claude sees those files as
   // outside the project and asks even in auto / acceptEdits. In those modes the team's own agent files and its shared
-  // team-rules.md (see userRules) are allowed; reading them is allowed in every mode, they are in the instructions anyway.
+  // team-rules.md (see userRules) and the notes in its memory folder are allowed; reading them is allowed in every mode.
   const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
   function ownRuleFile(c, tool, input) {
     if (tool !== 'Read' && !(EDIT_TOOLS.has(tool) && (c.mode === 'auto' || c.mode === 'acceptEdits'))) return false;
@@ -379,7 +380,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const real = (p) => { try { return fs.realpathSync(p); } catch { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } };
       const dir = fs.realpathSync(agentsDir(c.project));
       const target = real(path.resolve(file));
-      if (target === real(teamRulesFile(c.project))) return true;
+      if (target === real(teamRulesFile(c.project)) || isMemoryNote(c.project, target)) return true;
       if (tool === 'Read' && target === real(OFFICE_RULES_FILE)) return true; // writing it always asks: it is for every room
       const rel = path.relative(dir, target);
       return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep);
@@ -528,6 +529,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     const ruleNote = fresh || prompt.startsWith('/') ? '' : rulesNote(project, c.agent, rulesSeen);
     const input = inbox(userMessage((carried ? `${carried}\n\n` : '') + acctNote + ruleNote + note + prompt, images, uuid));
     const role = project.office ? { body: '', effort: null } : agentPrompt(project.id, c.agent);
+    const memory = project.office ? null : ensureMemory(project); // facts stay with the project (memory.mjs)
     const q = provider.query({
       prompt: input.stream(),
       options: {
@@ -548,7 +550,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         canUseTool: (tool, input, opts) => ask(c, tool, input, opts),
         // for non-Claude providers: the worker's instructions, name and office events (in Claude, systemPrompt and hooks do this)
         ...(provider.id !== 'claude' ? {
-          instructions: [identityOf(project, c.agent), ...(project.office ? [] : [CONTEXT_RULES, LANGUAGE_RULES, userRules(project, c.agent)]), role.body].filter(Boolean).join('\n\n'),
+          instructions: [identityOf(project, c.agent), ...(project.office ? [] : [CONTEXT_RULES, LANGUAGE_RULES, userRules(project, c.agent, { index: true })]), role.body].filter(Boolean).join('\n\n'),
           agentName: `${project.id}-${c.agent}`,
           ...(project.office ? {} : { onHook: (ev) => onHook({ ...ev, cwd: project.path, ...(c.agent !== 'main' ? { agent_type: c.agent } : {}) }) }),
         } : {}),
@@ -556,7 +558,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         // a long chat is auto-compacted at the compaction window (office.json → "compactWindow", default 150k): each step re-reads the whole context, a 1M chat costs a lot
         // the office's own chats (Boss) need only their own tools: if the account's claude.ai connectors
         // (Slack, Gmail, Figma...) are loaded, ~100k extra tokens are read on every step
-        settings: { autoCompactWindow: windowOf(), ...(project.office ? { disableClaudeAiConnectors: true } : {}), ...(c.fast ? { fastMode: true } : {}) },
+        settings: { autoCompactWindow: windowOf(), ...(memory ? { autoMemoryDirectory: memory } : {}), ...(project.office ? { disableClaudeAiConnectors: true } : {}), ...(c.fast ? { fastMode: true } : {}) },
         ...(project.office ? { strictMcpConfig: true } : {}),
         ...(effortOf(c) ? { effort: effortOf(c) } : {}),
         // Claude in Chrome (your Chrome browser): like "claude --chrome" in the terminal — in every chat, Boss and helpers included.

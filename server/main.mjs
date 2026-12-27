@@ -63,7 +63,8 @@ function scheduleReload() {
   }, 300);
 }
 fs.mkdirSync(PROJECTS, { recursive: true });
-fs.watch(PROJECTS, { recursive: true }, scheduleReload);
+// a note in a project's memory changes nothing in the building
+fs.watch(PROJECTS, { recursive: true }, (_, file) => { if (!/^[^/\\]+[/\\]memory([/\\.]|$)/.test(file ?? '')) scheduleReload(); });
 fs.watchFile(path.join(RUNTIME, 'links.json'), { interval: 1000 }, scheduleReload);
 
 // which project an event belongs to: the deepest project folder that contains cwd
