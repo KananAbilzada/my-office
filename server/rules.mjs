@@ -36,17 +36,20 @@ export function sharedRules(project) {
 
 function whereToWrite(project, agent) {
   const own = agent && agent !== 'main' ? path.join(agentsDir(project.id), `${agent}.md`) : null;
+  const lead = !!own && !!project.people?.some((x) => x.agent === agent && x.teamLead);
   return `# Where the user's rules are written (office rule)
 When the user gives a lasting rule ("don't do this any more", "from now on always...", "remember: always use..."), write it down in the same turn, in exactly one place:
-${own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too, and even if you lead the team. Write it there even when a team or office file already has a similar rule, and leave that file as it is.
+${lead ? `- You lead this team, so a rule said to you is for the whole team by default (tools to use, how to work, what not to do), even when the user does not say "everyone": the shared team file, \`${teamRulesFile(project.id)}\`. The rest of the office does not get it.
+- Only a rule about your own job as the lead (how you hand out work, report, answer the user) or one the user says is just for you: your own agent file, \`${own}\`.` : own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too.` : ''}${own ? `
+- Write it there even when another shared file already has a similar rule, and leave that file as it is.
 ` : ''}- For one other worker, named by the user: that worker's agent file in \`${agentsDir(project.id)}\`.
 - For everyone on this project ("nobody should...", "all of you..."): the shared team file, \`${teamRulesFile(project.id)}\` (create it if it is missing).
 - For the whole office, only when the user clearly means every room ("in the whole office", "in all projects"): \`${OFFICE_RULES_FILE}\` (create it if it is missing; the office asks the user to approve this write).
 - About the code of one repo (style, architecture, build, tests): that repo's own rules file (AGENTS.md / CLAUDE.md; if one is a link to the other, edit the real file), so it travels with the code.
 - A one-time request ("not now", "skip it this time") is not a rule: do not write it anywhere.
-- Not clear whether it is for you or for everyone: treat it as yours, or ask in one short question.
+- Not clear whether it is for you or for everyone: ${lead ? 'treat it as the team\'s' : 'treat it as yours'}, or ask in one short question.
 How to write it:
-- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If that same file already has a line on the subject, change that line. Never widen, reword or "confirm" a line in a shared file because of something said to you alone. Write what the user said, without adding cases of your own. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
+- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If that same file already has a line on the subject, change that line. Never widen, reword or "confirm" a line in a file that is for more people than this rule. Write what the user said, without adding cases of your own. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
 - Never save such a rule in memory (the folder with MEMORY.md): memory is for facts, and the whole team reads it. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
 - You may read and edit these rule files even if your own instructions keep you inside one folder or name another place for the user's rules. Other notes (decisions about the product, accounts, results of finished work) still go where your instructions say.
 - Tell the user in one sentence where you wrote it. Never write passwords, keys or logins into these files.`;
@@ -107,7 +110,7 @@ export const officeRulesHook = async (inp) => {
   }
   const command = SHELL.test(inp.tool_name) ? Object.values(input).filter((v) => typeof v === 'string').join('\n') : '';
   if (command.includes(name) && WRITES.test(command)) {
-    return answer('deny', `${name} holds the rules of the whole office. If the user gave this rule to you alone, write it in your own agent file. Only if they said it is for every room, change ${name} with Edit or Write, so they can approve it.`);
+    return answer('deny', `${name} holds the rules of the whole office. Write the rule where your instructions say: your own agent file, or the team file if it is for your team. Only if they said it is for every room, change ${name} with Edit or Write, so they can approve it.`);
   }
   return {};
 };
