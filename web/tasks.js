@@ -1260,6 +1260,16 @@ export function createTaskUI({ findPerson }) {
       no.onclick = () => reply(req.id, { allow: false });
       row.append(...(req.defaultToNo ? [no, yes] : [yes, no]));
       card.append(row);
+      // saves a rule for the whole project: no AI asks for this again
+      if (req.always) {
+        const always = el('button', 'always', 'Always allow');
+        always.title = `Saves the rule ${req.always} for this project`;
+        always.onclick = () => reply(req.id, { allow: true, always: true });
+        yes.after(always);
+        const hint = el('small', 'ask-always', 'Always allow, in this project and for every AI: ');
+        hint.append(el('code', null, req.always));
+        card.append(hint);
+      }
     } else {
       const answers = {};
       for (const q of req.questions ?? []) {

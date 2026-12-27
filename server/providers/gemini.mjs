@@ -475,7 +475,7 @@ class Query {
     const id = String(m.id);
     const ac = new AbortController();
     this.asks.set(id, ac);
-    const r = await this.o.canUseTool(tool.name, tool.input, { toolUseID: tc.toolCallId, signal: ac.signal });
+    const r = await this.o.canUseTool(tool.name, tool.input, { toolUseID: tc.toolCallId, signal: ac.signal, mustAsk: ['delete', 'move'].includes(tc.kind) });
     if (!this.asks.delete(id)) return s?.reply(m.id, { outcome: { outcome: 'cancelled' } });
     return answer(r.behavior === 'allow');
   }

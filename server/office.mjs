@@ -109,7 +109,7 @@ export function rehberPrompt(projects) {
 const KEEP_DENY = ['Bash(sudo *)'];
 const RULE = /^[A-Za-z][\w-]*(\(.+\))?$/;
 
-function setTeamPermissions(project, { allow = [], deny = [], remove_allow = [], remove_deny = [] }) {
+export function setTeamPermissions(project, { allow = [], deny = [], remove_allow = [], remove_deny = [] }) {
   if (!project?.path) throw new Error('unknown project');
   const bad = [...allow, ...deny, ...remove_allow, ...remove_deny].filter((r) => typeof r !== 'string' || !RULE.test(r.trim()));
   if (bad.length) throw new Error(`not a permission rule: ${bad.join(', ')} (examples: "Bash", "Bash(npm run *)", "WebFetch", "mcp__claude-in-chrome")`);

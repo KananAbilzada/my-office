@@ -454,7 +454,7 @@ class Query {
         return s?.reply(m.id, { decision: r.behavior === 'allow' ? 'accept' : 'decline' });
       }
       case 'item/permissions/requestApproval': {
-        const r = await this.ask(id, 'Bash', { command: `Permission: ${JSON.stringify(p.permissions).slice(0, 300)}`, ...(p.reason ? { description: p.reason } : {}) }, { toolUseID: p.itemId, decisionReason: p.reason });
+        const r = await this.ask(id, 'Bash', { command: `Permission: ${JSON.stringify(p.permissions).slice(0, 300)}`, ...(p.reason ? { description: p.reason } : {}) }, { toolUseID: p.itemId, decisionReason: p.reason, mustAsk: true });
         return s?.reply(m.id, r.behavior === 'allow' ? { permissions: p.permissions, scope: 'turn' } : { permissions: {} });
       }
       case 'item/tool/requestUserInput': {

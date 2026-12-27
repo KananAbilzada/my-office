@@ -17,6 +17,8 @@ import path from 'node:path';
 import { agentsDir, MODEL_RE } from './lib.mjs';
 import { userRules, rulesState, rulesNote, helperRulesHook, officeRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
 import { ensureMemory, isMemoryNote } from './memory.mjs';
+import { decide, alwaysRule } from './permissions.mjs';
+import { setTeamPermissions } from './office.mjs';
 
 // What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
 // often come as a thinking block with text in it; private reasoning comes as an empty one, so only blocks with text are shown.
@@ -389,6 +391,13 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
 
   function ask(c, tool, input, opts) {
     if (ownRuleFile(c, tool, input)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    // the user's permission list is for every AI: Claude applies it itself, for Gemini and ChatGPT the office does (permissions.mjs)
+    const project = getProject(c.project);
+    if ((c.provider ?? 'claude') !== 'claude' && project && !project.office) {
+      const listed = decide({ dir: project.path, tool, input, mode: c.mode, mustAsk: !!opts.mustAsk });
+      if (listed === 'allow') return Promise.resolve({ behavior: 'allow', updatedInput: input });
+      if (listed === 'deny') return Promise.resolve({ behavior: 'deny', message: 'The user\'s permission list forbids this. Do not get it done another way.' });
+    }
     return new Promise((resolve) => {
       const id = crypto.randomUUID();
       const asker = toolOwner.get(opts.toolUseID) ?? (opts.agentID && agentType.get(opts.agentID)) ?? c.agent;
@@ -403,6 +412,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         detail: describe(tool, input),
         reason: opts.decisionReason,
         defaultToNo: !!opts.defaultToNo,
+        // the rule "Always allow" saves for this project; null: no such button (deleting, private files, plan mode...)
+        always: project && !project.office ? alwaysRule({ dir: project.path, tool, input, mode: c.mode, mustAsk: !!opts.mustAsk }) : null,
         questions: tool === 'AskUserQuestion' ? input.questions : undefined,
       };
       pending.set(id, { req, resolve, input, conv: c });
@@ -423,7 +434,23 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers: body.answers ?? {} } });
       say(p.conv, 'user', Object.values(body.answers ?? {}).join(', '));
     } else if (body.allow) {
-      p.resolve({ behavior: 'allow', updatedInput: p.input });
+      // the rule comes from the request itself, never from the browser's message
+      const rule = body.always === true ? p.req.always : null;
+      let saved = false;
+      if (rule) {
+        try {
+          setTeamPermissions(getProject(p.conv.project), { allow: [rule] });
+          saved = true;
+          console.log(`🔐 the user always allows ${rule} in ${p.conv.project}`);
+          say(p.conv, 'note', `🔐 Always allowed in this project, for every AI: ${rule}`);
+        } catch (e) { say(p.conv, 'note', `⚠ Allowed once, but the rule was not saved: ${e.message}`); }
+      }
+      const m = saved && /^([^(]+)(?:\(([\s\S]*)\))?$/.exec(rule);
+      p.resolve({
+        behavior: 'allow', updatedInput: p.input,
+        // a running Claude chat follows the rule at once too, not only new chats
+        ...(m && (p.conv.provider ?? 'claude') === 'claude' ? { updatedPermissions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: m[1], ...(m[2] ? { ruleContent: m[2] } : {}) }] }] } : {}),
+      });
     } else {
       p.resolve({ behavior: 'deny', message: body.message || 'The user denied it' });
     }
