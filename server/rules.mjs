@@ -37,8 +37,8 @@ export function sharedRules(project) {
 function whereToWrite(project, agent) {
   const own = agent && agent !== 'main' ? path.join(agentsDir(project.id), `${agent}.md`) : null;
   return `# Where the user's rules are written (office rule)
-When the user gives a lasting rule ("don't do this any more", "from now on always..."), write it down in the same turn, in exactly one place:
-${own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too.
+When the user gives a lasting rule ("don't do this any more", "from now on always...", "remember: always use..."), write it down in the same turn, in exactly one place:
+${own ? `- For you only ("don't do X", said to you): your own agent file, \`${own}\`. This is the default: a rule said to you is yours alone, even if it would suit the others too, and even if you lead the team. Write it there even when a team or office file already has a similar rule, and leave that file as it is.
 ` : ''}- For one other worker, named by the user: that worker's agent file in \`${agentsDir(project.id)}\`.
 - For everyone on this project ("nobody should...", "all of you..."): the shared team file, \`${teamRulesFile(project.id)}\` (create it if it is missing).
 - For the whole office, only when the user clearly means every room ("in the whole office", "in all projects"): \`${OFFICE_RULES_FILE}\` (create it if it is missing; the office asks the user to approve this write).
@@ -46,7 +46,7 @@ ${own ? `- For you only ("don't do X", said to you): your own agent file, \`${ow
 - A one-time request ("not now", "skip it this time") is not a rule: do not write it anywhere.
 - Not clear whether it is for you or for everyone: treat it as yours, or ask in one short question.
 How to write it:
-- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If a line on the same subject is already there, change that line. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
+- Open the file with Read and change it with Edit or Write (not with shell commands, they ask the user for permission), under a "Rules from the user" heading at the end of the file (add the heading if it is missing): one short line per rule, with the date, in the language of that file. If that same file already has a line on the subject, change that line. Never widen, reword or "confirm" a line in a shared file because of something said to you alone. Write what the user said, without adding cases of your own. If the user takes a rule back, delete its line. Leave the rest of the file as it is.
 - Never save such a rule in memory (the folder with MEMORY.md): memory is for facts, and the whole team reads it. If you are told elsewhere to save the user's feedback or rules there, this rule wins.
 - You may read and edit these rule files even if your own instructions keep you inside one folder or name another place for the user's rules. Other notes (decisions about the product, accounts, results of finished work) still go where your instructions say.
 - Tell the user in one sentence where you wrote it. Never write passwords, keys or logins into these files.`;
@@ -92,6 +92,24 @@ export const helperRulesHook = (project) => async (inp) => {
   const mate = project.people?.some((x) => x.agent === inp.agent_type);
   const additionalContext = mate ? userRules(project, inp.agent_type, { index: true }) : sharedRules(project);
   return additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } } : {};
+};
+
+// office-rules.md is for every room, so a worker never changes it on its own: with a file tool the user is asked, even where
+// the project allows Edit, and a shell command that would write it is turned down (nobody would see what it changes).
+const SHELL = /^Bash$|execute|ctx_batch/;
+const WRITES = />(?!\s*(\/dev\/null|&))|\b(tee|mv|cp|rm|dd|truncate|perl|ruby|python3?|node|write\w*|open)\b|\bsed\b[^|;]*\s-\w*i/;
+export const officeRulesHook = async (inp) => {
+  const answer = (permissionDecision, permissionDecisionReason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
+  const input = inp.tool_input ?? {};
+  const name = path.basename(OFFICE_RULES_FILE);
+  if (/^(Edit|Write|MultiEdit)$/.test(inp.tool_name) && path.basename(String(input.file_path ?? '')) === name) {
+    return answer('ask', 'This changes the rules of the whole office: every worker in every room gets them.');
+  }
+  const command = SHELL.test(inp.tool_name) ? Object.values(input).filter((v) => typeof v === 'string').join('\n') : '';
+  if (command.includes(name) && WRITES.test(command)) {
+    return answer('deny', `${name} holds the rules of the whole office. If the user gave this rule to you alone, write it in your own agent file. Only if they said it is for every room, change ${name} with Edit or Write, so they can approve it.`);
+  }
+  return {};
 };
 
 // ---------- the Boss writes rules with a tool (it has no file tools) ----------

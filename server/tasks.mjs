@@ -15,7 +15,7 @@ import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
 import { agentsDir, MODEL_RE } from './lib.mjs';
-import { userRules, rulesState, rulesNote, helperRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
+import { userRules, rulesState, rulesNote, helperRulesHook, officeRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
 import { ensureMemory, isMemoryNote } from './memory.mjs';
 
 // What Claude says to the user in one message. Between tool calls its short notes (an answer to a question asked mid-work too)
@@ -566,7 +566,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(defaults().chrome !== false ? { extraArgs: { chrome: null } } : {}),
         hooks: {
           ...(defaults().chrome !== false ? chromeTabHooks() : {}),
-          ...(!project.office ? { SubagentStart: [{ hooks: [helperRulesHook(project)] }] } : {}),
+          ...(!project.office ? { SubagentStart: [{ hooks: [helperRulesHook(project)] }], PreToolUse: [{ hooks: [officeRulesHook] }] } : {}),
         },
         // Claude's own timers (CronCreate, /loop) live only while the process is open; an office chat closes after each reply,
         // so they never fire. Waiting for a plan limit is the server's job (limit → resume)
