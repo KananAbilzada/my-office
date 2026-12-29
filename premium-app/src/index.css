@@ -21,3 +21,9 @@ body { margin: 0; background: #07090f; color: var(--color-ink); font-family: var
 /* overview hand tool (CameraDirector): grab the floor to walk around; hover handlers' inline body cursor wins */
 body.hand-pan:not([style*="cursor"]) canvas { cursor: grab; }
 body.hand-pan.hand-panning canvas { cursor: grabbing; }
+
+/* left panel: someone waits for the user's answer (ui/Dashboard.tsx) */
+.ask-row { background: rgb(251 191 36 / 0.16); box-shadow: inset 0 0 0 1.5px rgb(251 191 36 / 0.75); animation: ask-pulse 1.6s ease-in-out infinite; }
+.ask-row:hover { background: rgb(251 191 36 / 0.26); }
+@keyframes ask-pulse { 50% { background: rgb(251 191 36 / 0.32); box-shadow: inset 0 0 0 1.5px rgb(251 191 36), 0 0 14px rgb(251 191 36 / 0.35); } }
+@media (prefers-reduced-motion: reduce) { .ask-row { animation: none; } }

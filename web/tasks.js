@@ -61,25 +61,28 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlockA
 
 function chime(kind) {
   if (!audio || audio.state !== 'running') return;
-  // question: two rising notes; permission: a bit lower, the same note twice
-  const notes = kind === 'question' ? [880, 1318.5] : [740, 740];
+  // Nobody works until you answer, so both are loud and easy to tell apart:
+  // question: three rising bell notes; permission: a "knock-knock" low pair, then a high note
+  const notes = kind === 'question'
+    ? [[784, 0], [988, 0.15], [1318.5, 0.3]]
+    : [[523, 0], [523, 0.14], [1046.5, 0.34]];
   const t0 = audio.currentTime + 0.01;
-  notes.forEach((f, i) => {
-    const t = t0 + i * 0.16;
+  notes.flatMap(([f, at]) => [[f, at, 0.3], [f * 2, at, 0.08]]).forEach(([f, at, volume]) => { // each note + its octave
+    const t = t0 + at;
     const osc = audio.createOscillator();
     const gain = audio.createGain();
     osc.type = 'sine';
     osc.frequency.value = f;
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.18, t + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    gain.gain.exponentialRampToValueAtTime(volume, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
     osc.connect(gain).connect(audio.destination);
     osc.start(t);
-    osc.stop(t + 0.4);
+    osc.stop(t + 0.55);
   });
 }
 
-export function createTaskUI({ findPerson, onHelpers }) {
+export function createTaskUI({ findPerson, onAsks, onHelpers }) {
   const chats = {};       // "project:agent#chat" → messages
   const states = {};      // "project:agent#chat" → { conv, title, created, t, running, hasSession, mode }
   const asks = new Map(); // id → { req, cards: [] }
@@ -1323,17 +1326,22 @@ export function createTaskUI({ findPerson, onHelpers }) {
     const badge = el('button', `ask-badge ${req.kind}`, q ? '?' : '!');
     badge.type = 'button';
     badge.title = q ? `${person.name}: I have a question — answer` : `${person.name}: needs permission`;
-    badge.onclick = (e) => {
-      e.stopPropagation();
-      person.open?.(); // premium office: the camera zooms in, the person is selected
-      tab = 'chat';
-      // opens the chat where the request was asked (if a helper asked — the chat of whoever started it)
-      viewTask = null;
-      openPanel(req.project, askOwner(req), req.conv);
-    };
+    badge.onclick = (e) => { e.stopPropagation(); openAsk(req.id); };
     a.cards.push(badge);
     person.attachCard(badge);
   }
+
+  // opens the chat where the request was asked (if a helper asked — the chat of whoever started it)
+  function openAsk(id) {
+    const req = asks.get(id)?.req;
+    if (!req) return;
+    findPerson(req.project, req.agent)?.open?.(); // premium office: the camera zooms in, the person is selected
+    tab = 'chat';
+    viewTask = null;
+    openPanel(req.project, askOwner(req), req.conv);
+  }
+  // the left panel marks everyone who is waiting for an answer
+  const reportAsks = () => onAsks?.([...asks.values()].map(({ req }) => ({ id: req.id, project: req.project, agent: req.agent, owner: askOwner(req), kind: req.kind, tool: req.tool })));
 
   // new request: card + a one-time "I have a question" message (+ sound). Not repeated when cards are reattached.
   function addAsk(req, { sound = true } = {}) {
@@ -1343,6 +1351,7 @@ export function createTaskUI({ findPerson, onHelpers }) {
     attachFloating(a);
     findPerson(req.project, req.agent)?.say(req.kind === 'question' ? '❓ I have a question' : '✋ Need permission', '', 4000, { ask: req.id });
     if (sound) chime(req.kind);
+    reportAsks();
     renderPanel();
   }
   function closeAsk(id) {
@@ -1350,6 +1359,7 @@ export function createTaskUI({ findPerson, onHelpers }) {
     if (!a) return;
     for (const c of a.cards) c.remove();
     asks.delete(id);
+    reportAsks();
     renderPanel();
   }
 
@@ -1391,6 +1401,7 @@ export function createTaskUI({ findPerson, onHelpers }) {
   return {
     openPanel,
     openHelper,
+    openAsk,
     // adds images pasted elsewhere (e.g. the premium office's Boss box) to the open panel
     attach(files, text = '') {
       if (text && !ui.input.value.trim()) ui.input.value = text;
@@ -1418,6 +1429,8 @@ export function createTaskUI({ findPerson, onHelpers }) {
           for (const [k, list] of Object.entries(t.chats ?? {})) chats[k.includes('#') ? k : `${k}#1`] = list;
           for (const s of t.states ?? []) states[convKey(s.project, s.agent, (s.conv ??= '1'))] = s;
           if (open && !open.conv) open.conv = pickConv(open.project, open.agent);
+          // answered or lost while the page was disconnected: no longer waiting
+          for (const id of [...asks.keys()]) if (!(t.asks ?? []).some((r) => r.id === id)) closeAsk(id);
           for (const r of t.asks ?? []) addAsk(r, { sound: false }); // no sound on page load
           history = msg.history ?? [];
           renderPanel();

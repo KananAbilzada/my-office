@@ -1,4 +1,5 @@
-import { openHelper, pasteToLead, sendToLead } from '../myoffice/TaskBridge';
+import { openAsk, openHelper, pasteToLead, sendToLead } from '../myoffice/TaskBridge';
+import { useAsks, type AgentAsk } from '../myoffice/asks';
 import { useHelpers, type LiveHelper } from '../myoffice/helpers';
 import { LEAD, personOf } from '../myoffice/config';
 import { useEffect, useMemo, useState } from 'react';
@@ -86,6 +87,16 @@ const readCollapsed = (): Record<string, boolean> => {
   try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '{}'); } catch { return {}; }
 };
 
+// Someone who waits for the user's answer stands out: amber row that pulses, and the pill says what is needed.
+const ASK_ROW = 'ask-row';
+function AskPill({ ask }: { ask: AgentAsk }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-demo px-2 py-0.5 text-[11px] font-bold text-slate-950">
+      {ask.kind === 'question' ? '? Question' : '! Needs permission'}{ask.count > 1 ? ` (${ask.count})` : ''}
+    </span>
+  );
+}
+
 /** Helpers a worker has running right now, nested under their row. A finished helper's row goes away. */
 function HelperRows({ id }: { id: string }) {
   const list = useHelpers((s) => s.byAgent[id]);
@@ -116,6 +127,7 @@ function HelperRows({ id }: { id: string }) {
 }
 
 function AgentRow({ id }: { id: string }) {
+  const ask = useAsks((s) => s.byAgent[id]);
   const a = useOffice((s) => s.agents[id]);
   const task = useOffice((s) => (a?.currentTaskId ? s.tasks[a.currentTaskId] : undefined));
   // a helper has its own row below: its title is not repeated here
@@ -124,16 +136,16 @@ function AgentRow({ id }: { id: string }) {
   const select = useOffice((s) => s.select);
   const selected = useOffice((s) => s.selectedId);
   return (
-    <button onClick={() => select(id)}
-      className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/6 ${selected === id ? 'bg-white/8' : ''}`}>
+    <button onClick={() => (ask ? openAsk(ask.id) : select(id))} title={ask ? 'Click to answer' : undefined}
+      className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/6 ${ask ? ASK_ROW : selected === id ? 'bg-white/8' : ''}`}>
       <AgentBadge id={id} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] font-semibold">{a.name} <span className="font-normal text-muted">· {PROFILES[id].role.replace(' Agent', '')}</span></span>
-          <StatusPill status={a.status} />
+          {ask ? <AskPill ask={ask} /> : <StatusPill status={a.status} />}
         </div>
         <div className="mt-1 flex items-center gap-2">
-          <span className="truncate text-[11px] text-muted">{t ? t.title : a.place === 'meeting' ? 'In the meeting room' : a.place === 'coffee' ? 'Coffee break' : a.place === 'security' ? 'In Cyber Security' : '—'}</span>
+          <span className={`truncate text-[11px] ${ask ? 'text-demo' : 'text-muted'}`}>{ask ? ask.what : t ? t.title : a.place === 'meeting' ? 'In the meeting room' : a.place === 'coffee' ? 'Coffee break' : a.place === 'security' ? 'In Cyber Security' : '—'}</span>
         </div>
         {t && <div className="mt-1"><Progress value={t.progress} color={a.color} h={4} /></div>}
       </div>
@@ -143,6 +155,7 @@ function AgentRow({ id }: { id: string }) {
 
 function AgentActivity() {
   const agents = useOffice((s) => s.agents);
+  const asks = useAsks((s) => s.byAgent);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (k: string) => setCollapsed((c) => {
     const n = { ...c, [k]: !c[k] };
@@ -161,13 +174,14 @@ function AgentActivity() {
       byKey.set(key, g);
     });
     return [...byKey.values()].map((g) => {
-      // working ones on top: working/thinking/error → just finished → the rest (in their own order)
-      const ids = g.ids.map((id, i) => ({ id, i, rank: BUSY_RANK[agents[id].status] ?? 9 }))
+      // whoever waits for an answer first, then the working ones: working/thinking/error → just finished → the rest (in their own order)
+      const ids = g.ids.map((id, i) => ({ id, i, rank: asks[id] ? -1 : BUSY_RANK[agents[id].status] ?? 9 }))
         .sort((x, y) => x.rank - y.rank || x.i - y.i).map((x) => x.id);
       const active = ids.filter((id) => ACTIVE.includes(agents[id].status)).length;
-      return { ...g, ids, active };
-    }).sort((x, y) => (x.key === '__office' ? -1 : y.key === '__office' ? 1 : 0) || (y.active > 0 ? 1 : 0) - (x.active > 0 ? 1 : 0) || x.order - y.order);
-  }, [agents]);
+      const waiting = ids.filter((id) => asks[id]).length;
+      return { ...g, ids, active, waiting };
+    }).sort((x, y) => (x.key === '__office' ? -1 : y.key === '__office' ? 1 : 0) || (y.waiting > 0 ? 1 : 0) - (x.waiting > 0 ? 1 : 0) || (y.active > 0 ? 1 : 0) - (x.active > 0 ? 1 : 0) || x.order - y.order);
+  }, [agents, asks]);
   return (
     <Section title="Agent Activity">
       <div className="flex flex-col gap-2">
@@ -179,7 +193,8 @@ function AgentActivity() {
                 className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-[10.5px] font-semibold uppercase tracking-wider text-muted hover:bg-white/5">
                 <span className={`inline-block w-2.5 transition-transform ${shut ? '' : 'rotate-90'}`}>▸</span>
                 <span className="truncate">{g.name}</span>
-                <span className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-bold tabular-nums normal-case tracking-normal"
+                {g.waiting > 0 && <span className="ml-auto shrink-0 rounded bg-demo px-1.5 py-0.5 font-bold normal-case tracking-normal text-slate-950">! {g.waiting} waiting</span>}
+                <span className={`${g.waiting ? '' : 'ml-auto'} shrink-0 rounded px-1.5 py-0.5 font-bold tabular-nums normal-case tracking-normal`}
                   style={{ color: g.active ? '#22c55e' : undefined, background: g.active ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.05)' }}>
                   {g.active ? `${g.active}/${g.ids.length} working` : g.ids.length}
                 </span>

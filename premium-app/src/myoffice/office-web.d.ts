@@ -9,9 +9,11 @@ declare module '@office-web/tasks.js' {
   }
   export function createTaskUI(opts: {
     findPerson: (project: string, agent: string) => TaskPerson | null;
+    onAsks?: (asks: import('./asks').OpenAsk[]) => void;
     onHelpers?: (helpers: import('./helpers').LiveHelper[]) => void;
   }): {
     openPanel(project: string, agent?: string): void;
+    openAsk(id: string): void;
     openHelper(h: { project: string; agent: string; conv: string; id: string }): void;
     attach(files: File[], text?: string): Promise<void>;
     reattach(): void;
