@@ -315,10 +315,14 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     save();
   };
   // model: the model the session really runs on (Claude reports it at start), otherwise the default in office.json
+  const withInfo = (c, list) => (list ?? []).map((h) => {
+    const i = c.helperInfo?.get(h.id);
+    return i ? { ...h, t: i.t, now: i.now ?? null, toolUseId: i.toolUseId ?? null } : h;
+  });
   const stateOf = (c) => ({
     project: c.project, agent: c.agent, conv: c.id, title: c.title, created: c.created, t: c.t,
     // running: the Claude process is running; turn: a reply is being written; helpers: helpers running in the background
-    running: !!c.running, turn: !!c.turn, helpers: c.helpers ?? [], hasSession: !!c.sessionId, session: c.sessionId ?? null, mode: c.mode, queued: c.queue.length,
+    running: !!c.running, turn: !!c.turn, helpers: withInfo(c, c.helpers), waited: c.running && c.turn ? withInfo(c, c.waited) : [], hasSession: !!c.sessionId, session: c.sessionId ?? null, mode: c.mode, queued: c.queue.length,
     // c.model: the model Claude last reported; if the agent file names another family (e.g. sonnet), the next run will use that
     // effort: what the next message runs with; effortPick: picked for this chat (null — the agent's own); ownEffort: used if nothing is picked
     model: shownModel(c), effort: effortOf(c), effortPick: c.effortPick ?? null, ownEffort: effortFor(c) ?? defaults().effort ?? null,
@@ -348,6 +352,13 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   }
 
   // when this session ends, is another chat of the worker still running? (then the worker should stay "Working" in the office)
+  // a reply ended while helpers of the same chat are still running. held: nobody has told the office yet that the worker is free
+  function helpersBusy(sessionId) {
+    const c = sessionId && [...convs.values()].find((x) => x.sessionId === sessionId);
+    if (!c) return false;
+    c.held = !!c.running && !!c.helpers?.length;
+    return c.held;
+  }
   function busyElsewhere(sessionId) {
     const c = sessionId && [...convs.values()].find((x) => x.sessionId === sessionId);
     return !!c && convsOf(c.project, c.agent).some((x) => x !== c && x.running);
@@ -605,6 +616,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     c.live = input;
     c.turn = true;
     c.helpers = [];
+    c.waited = [];
+    c.helperInfo = new Map(); // helper id → { t, title, now, toolUseId }
     c.stopping = false;
     publishState(c);
     // the office Boss's session has no hooks: we report the start and end to the office ourselves so the Boss comes alive.
@@ -708,9 +721,32 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           // a helper's notice arrived and Claude started a new reply itself
           if (!c.turn) { clearTimeout(closeTimer); c.turn = true; }
           publishState(c);
+        } else if (m.type === 'system' && (m.subtype === 'task_started' || m.subtype === 'task_progress')) {
+          const old = c.helperInfo.get(m.task_id);
+          const info = { ...old, ...(m.tool_use_id ? { toolUseId: m.tool_use_id } : {}) };
+          if (m.subtype === 'task_started') {
+            Object.assign(info, { t: Date.now(), title: String(m.description ?? '').slice(0, 120), now: null });
+            // a helper Claude waits for is not in the background list
+            if (m.is_backgrounded === false && m.task_type === 'local_agent') {
+              c.waited = [...c.waited.filter((h) => h.id !== m.task_id), { id: m.task_id, type: m.task_type, agent: m.subagent_type ?? null, description: info.title }];
+            }
+          } else {
+            const doing = m.summary || (m.description && m.description !== info.title ? m.description : m.last_tool_name);
+            if (doing) info.now = String(doing).replace(/\s+/g, ' ').slice(0, 120);
+          }
+          c.helperInfo.set(m.task_id, info);
+          // many steps a second with several helpers: the page hears about it at most every 2 seconds
+          if (m.subtype === 'task_started') publishState(c);
+          else c.helperTimer ??= setTimeout(() => { c.helperTimer = null; if (c.running) publishState(c); }, 2000);
+        } else if (m.type === 'system' && m.subtype === 'task_notification') {
+          if (c.waited.some((h) => h.id === m.task_id)) {
+            c.waited = c.waited.filter((h) => h.id !== m.task_id);
+            publishState(c);
+          }
         } else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
           c.helpers = (m.tasks ?? []).filter((x) => !x.ambient)
             .map((x) => ({ id: x.task_id, type: x.task_type, agent: x.subagent_type ?? null, description: String(x.description ?? '').slice(0, 120) }));
+          c.waited = c.waited.filter((h) => !c.helpers.some((x) => x.id === h.id));
           publishState(c);
           maybeClose();
         } else if (m.type === 'system' && m.subtype === 'compact_boundary') {
@@ -754,6 +790,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
           // a reply ended (the process may stay open for helpers).
           // If a message didn't make it into the reply (Claude finished without calling a tool), Claude reads it right away in a new reply.
           if (m.limit) limited = { text: m.limit.text, hint: toMs(m.limit.resetsAt) };
+          c.waited = []; // nothing Claude waits for outlives its reply
           goalIdle = 0; goalMsg = null; // the reply ended: the goal loop counter starts from zero in the new reply
           // the plan limit: the reply is not an answer — a teammate's request keeps waiting for the real answer (replyTo stays),
           // and the process closes; the wait (or the move to another AI) starts when it has closed (finally)
@@ -821,7 +858,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       if (c.turn || c.helpers.length) {
         if (c.stopping) say(c, 'note', 'Task stopped');
         signal('Stop', { stopped: true, ...busy() });
-      }
+      } else if (c.held) signal('Stop', busy()); // the last helper ended without another reply (e.g. it was stopped)
+      c.held = false;
       c.stopping = false;
       c.running = null;
       c.live = null;
@@ -1080,6 +1118,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     rewind,
     answer,
     busyElsewhere,
+    helpersBusy,
     // stops the current reply; background helpers keep working.
     // If there is no reply (only helpers are running) — stops the helpers.
     async stop(projectId, agent, convId) {

@@ -79,7 +79,7 @@ function chime(kind) {
   });
 }
 
-export function createTaskUI({ findPerson }) {
+export function createTaskUI({ findPerson, onHelpers }) {
   const chats = {};       // "project:agent#chat" → messages
   const states = {};      // "project:agent#chat" → { conv, title, created, t, running, hasSession, mode }
   const asks = new Map(); // id → { req, cards: [] }
@@ -446,6 +446,8 @@ export function createTaskUI({ findPerson }) {
   };
   const helperName = (h) => (h.agent && findPerson(open?.project, h.agent)?.name) || h.agent || (h.type === 'local_bash' ? 'terminal command' : 'helper');
   const helperNames = (list) => list.map(helperName).join(', ');
+  // the helper's entry in the task list (its chat is opened through it)
+  const helperTask = (h) => history.findLast((i) => i.source !== 'user' && (i.id === h.toolUseId || i.agentId === h.id));
   async function stopHelper(h) {
     if (!open?.conv) return;
     if (!confirm(`Stop this background helper?\n\n${helperName(h)}: ${h.description}\n\nIts unfinished work stays on disk.`)) return;
@@ -463,8 +465,13 @@ export function createTaskUI({ findPerson }) {
       const x = el('button', 'tp-helper-stop', '■');
       x.type = 'button';
       x.title = 'Stop this helper';
-      x.onclick = () => stopHelper(h);
+      x.onclick = (e) => { e.stopPropagation(); stopHelper(h); };
       row.append(x);
+      if (helperTask(h)) {
+        row.classList.add('open');
+        row.title = 'Show its chat';
+        row.onclick = () => { viewTask = helperTask(h).id; tab = 'chat'; renderPanel(); };
+      }
       return row;
     }));
   }
@@ -816,7 +823,7 @@ export function createTaskUI({ findPerson }) {
     const top = el('div', 'tp-task-head');
     top.append(el('span', 'tp-task-src', sourceLabel(h)), el('span', `tp-task-st ${h.status}`, STATUS[h.status] ?? h.status), el('time', null, clock(h.t)));
     head.append(top, el('div', 'tp-task-title', h.title));
-    head.append(el('small', null, `${giver} handed this task to ${name} from their own chat. What you write below goes to this chat (through ${giver}) — ${name} will pick up where it left off. For a separate chat, use “＋ New chat”.`));
+    head.append(el('small', null, `${h.source === h.agent ? `${name} started this helper from their own chat. What you write below goes to the helper` : `${giver} handed this task to ${name} from their own chat. What you write below goes to this chat (through ${giver}) — ${name} will pick up where it left off`}. For a separate chat, use “＋ New chat”.`));
     if (viewTask) {
       const back = el('button', 'tp-log-back', conv ? '← Back to chat' : '← Latest task');
       back.type = 'button';
@@ -1354,12 +1361,36 @@ export function createTaskUI({ findPerson }) {
     return s?.agent ?? req.agent;
   }
 
+  // Helpers at work right now, for the left panel (nested under their worker). Claude's own live list:
+  // a helper that finishes leaves it, and its row goes away.
+  let helpersSent = '[]';
+  function reportHelpers() {
+    const list = Object.values(states).flatMap((s) => (s.running ? [...(s.helpers ?? []), ...(s.waited ?? [])] : [])
+      .filter((h) => /agent|workflow|teammate/.test(h.type ?? ''))
+      .map((h) => ({ id: h.id, project: s.project, agent: s.agent, conv: s.conv, kind: h.agent ?? null, title: h.description || 'Helper', t: h.t ?? null, now: h.now ?? null })));
+    const key = JSON.stringify(list);
+    if (key === helpersSent) return;
+    helpersSent = key;
+    onHelpers?.(list);
+  }
+  // opens a helper's live chat in its worker's panel
+  function openHelper({ project, agent, conv, id }) {
+    findPerson(project, agent)?.open?.();
+    openPanel(project, agent, conv);
+    const s = states[convKey(project, agent, conv)];
+    const h = [...(s?.helpers ?? []), ...(s?.waited ?? [])].find((x) => x.id === id);
+    tab = 'chat';
+    viewTask = helperTask(h ?? { id })?.id ?? null;
+    renderPanel();
+  }
+
   // no conv given: only the worker is checked
   const isOpen = (project, agent, conv) => !!open && open.project === project && open.agent === (agent || 'main')
     && (conv === undefined || open.conv === conv);
 
   return {
     openPanel,
+    openHelper,
     // adds images pasted elsewhere (e.g. the premium office's Boss box) to the open panel
     attach(files, text = '') {
       if (text && !ui.input.value.trim()) ui.input.value = text;
@@ -1445,6 +1476,7 @@ export function createTaskUI({ findPerson }) {
           closeAsk(msg.id);
           break;
       }
+      if (msg.type === 'snapshot' || msg.type === 'task-state' || msg.type === 'conv-removed') reportHelpers();
     },
   };
 }

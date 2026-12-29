@@ -1,6 +1,7 @@
-import { pasteToLead, sendToLead } from '../myoffice/TaskBridge';
+import { openHelper, pasteToLead, sendToLead } from '../myoffice/TaskBridge';
+import { useHelpers, type LiveHelper } from '../myoffice/helpers';
 import { LEAD, personOf } from '../myoffice/config';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useOffice, selectProject } from '../store/useOffice';
 import { AGENT_IDS } from '../core/types';
 import { PROFILES } from '../core/agents';
@@ -85,9 +86,41 @@ const readCollapsed = (): Record<string, boolean> => {
   try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '{}'); } catch { return {}; }
 };
 
+/** Helpers a worker has running right now, nested under their row. A finished helper's row goes away. */
+function HelperRows({ id }: { id: string }) {
+  const list = useHelpers((s) => s.byAgent[id]);
+  const [, tick] = useState(0);
+  const any = !!list?.length;
+  useEffect(() => {
+    if (!any) return;
+    const timer = setInterval(() => tick((n) => n + 1), 30_000); // the minutes
+    return () => clearInterval(timer);
+  }, [any]);
+  if (!list?.length) return null;
+  const mins = (h: LiveHelper) => (h.t ? `${Math.max(0, Math.floor((Date.now() - h.t) / 60_000))}m` : '');
+  return (
+    <div className="mb-1 ml-5 flex flex-col gap-0.5 border-l border-white/12 pl-2" role="group" aria-label={`Helpers of ${PROFILES[id].name}`}>
+      {list.map((h) => (
+        <button key={h.id} onClick={() => openHelper(h)} title={`${h.title}${h.now ? `\n${h.now}` : ''}\nClick to see its chat`}
+          className="flex items-start gap-2 rounded-md px-1.5 py-1 text-left transition hover:bg-white/6">
+          <span className="mt-[5px] h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#22c55e] motion-reduce:animate-none" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12px]">{h.title}</span>
+            {h.now && <span className="block truncate text-[11px] text-muted">{h.now}</span>}
+          </span>
+          <span className="shrink-0 text-[11px] tabular-nums text-muted">{mins(h)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AgentRow({ id }: { id: string }) {
   const a = useOffice((s) => s.agents[id]);
-  const t = useOffice((s) => (a?.currentTaskId ? s.tasks[a.currentTaskId] : undefined));
+  const task = useOffice((s) => (a?.currentTaskId ? s.tasks[a.currentTaskId] : undefined));
+  // a helper has its own row below: its title is not repeated here
+  const nested = useHelpers((s) => !!task && !!s.byAgent[id]?.some((h) => h.title.slice(0, 60) === task.title.slice(0, 60)));
+  const t = nested ? undefined : task;
   const select = useOffice((s) => s.select);
   const selected = useOffice((s) => s.selectedId);
   return (
@@ -153,7 +186,7 @@ function AgentActivity() {
               </button>
               {!shut && (
                 <div className="flex flex-col gap-1 border-l border-white/8 pl-1.5">
-                  {g.ids.map((id) => <AgentRow key={id} id={id} />)}
+                  {g.ids.map((id) => <div key={id} className="flex flex-col"><AgentRow id={id} /><HelperRows id={id} /></div>)}
                 </div>
               )}
             </div>

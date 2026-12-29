@@ -9,6 +9,7 @@ import { useOffice } from '../store/useOffice';
 import { uid } from '../core/types';
 import { keyFor, LEAD, office, personOf } from './config';
 import { handleServerMessage } from './handoff';
+import { setHelpers, type LiveHelper } from './helpers';
 
 /** Card containers over each person's head (Agents.tsx registers them). */
 export const cardHosts = new Map<string, HTMLElement>();
@@ -65,7 +66,15 @@ function findPerson(project: string, agent: string) {
   };
 }
 
+/** The person's key, if they have a desk in the office. */
+function personKey(project: string, agent: string) {
+  const key = keyFor(project, agent);
+  return personOf(key) ? key : undefined;
+}
+
 let ui: ReturnType<typeof createTaskUI> | null = null;
+/** Opens a helper's live chat in its worker's panel. */
+export const openHelper = (h: LiveHelper) => ui?.openHelper(h);
 let reattachTimer: ReturnType<typeof setTimeout> | undefined;
 /** A person's card host appeared (or moved): put any open cards back over their head. */
 export function cardsChanged() {
@@ -103,7 +112,7 @@ export function TaskBridge() {
     holder.innerHTML = MARKUP.trim();
     const panel = holder.firstElementChild as HTMLElement;
     document.body.append(panel);
-    ui = createTaskUI({ findPerson });
+    ui = createTaskUI({ findPerson, onHelpers: (list) => setHelpers(list, (h) => personKey(h.project, h.agent), (h) => (h.kind ? personKey(h.project, h.kind) : undefined)) });
     // closing our panel also clears the selection in the 3D office
     panel.querySelector('#tpClose')?.addEventListener('click', () => useOffice.getState().select(null));
     const stop = listenToServer({ onMessage: (m) => { handleServerMessage(m); ui?.handle(m); } });

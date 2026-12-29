@@ -7,8 +7,12 @@ declare module '@office-web/tasks.js' {
     attachCard(el: HTMLElement): void;
     say(text: string, kind?: string, ms?: number): void;
   }
-  export function createTaskUI(opts: { findPerson: (project: string, agent: string) => TaskPerson | null }): {
+  export function createTaskUI(opts: {
+    findPerson: (project: string, agent: string) => TaskPerson | null;
+    onHelpers?: (helpers: import('./helpers').LiveHelper[]) => void;
+  }): {
     openPanel(project: string, agent?: string): void;
+    openHelper(h: { project: string; agent: string; conv: string; id: string }): void;
     attach(files: File[], text?: string): Promise<void>;
     reattach(): void;
     handle(msg: unknown): void;

@@ -599,8 +599,17 @@ function acceptEvent(ev, fromOffice = false) {
     // its work is credited to this worker, not to the Boss
     if (owner) ev.owner = owner;
     if (owner && !ev.agent_type) ev.agent_type = owner;
+    if (ev.hook === 'SubagentStop' && ev.agent_id) {
+      // which launch ended: several helpers of one kind can be at work at once
+      const launch = history.launchOf(ev.agent_id) ?? toolUseIdOf(ev.session_id, ev.agent_id);
+      // Claude's own internal agent (it compacts a helper's chat) ended, not a helper: nobody finished their work
+      if (!launch) return;
+      ev.tool_use_id = launch;
+    }
     // the worker's other chat is still running: this chat ending must not make it "Idle"
     if (ev.hook === 'Stop' && tasks.busyElsewhere(ev.session_id)) ev.busy = true;
+    // so are its own helpers: the reply ended, the work did not
+    if (ev.hook === 'Stop' && tasks.helpersBusy(ev.session_id)) ev.busy = true;
     ev.t = Date.now();
     tasks.observe(ev);
     history.observe(ev);

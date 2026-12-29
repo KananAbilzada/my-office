@@ -372,10 +372,13 @@ export class PluginAdapter implements AgentDataAdapter {
         return;
       }
       case 'SubagentStop': {
-        // a helper's stop says nothing about its boss, who keeps working (its job ends by tool_use_id)
+        // the server says which launch ended: exactly that job is closed, not another one of the same kind
+        const closed = !!ev.tool_use_id && this.finishTool(ev.tool_use_id, true);
+        // a helper's stop says nothing about its boss, who keeps working; so does a copy of the boss themselves
         if (!this.known(ev, ev.agent_type)) return;
         const seat = this.who(ev, ev.agent_type);
-        if (this.open.has(seat)) this.finish(seat, true);
+        if (closed || (ev.owner && seat === this.who(ev, ev.owner))) return;
+        if (this.open.has(seat)) { if (!ev.tool_use_id) this.finish(seat, true); }
         // its task was already closed: just make sure nobody is left "working"
         else if (seat !== LEAD) this.settle(seat, 800, { status: 'idle' });
         return;

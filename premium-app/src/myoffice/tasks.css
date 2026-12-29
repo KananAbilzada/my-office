@@ -277,6 +277,8 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
   display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 8px; border-radius: 8px;
   background: rgba(47, 158, 100, 0.08); border: 1px solid rgba(47, 158, 100, 0.25);
 }
+.tp-helper.open { cursor: pointer; }
+.tp-helper.open:hover { background: rgba(47, 158, 100, 0.16); }
 .tp-helper b { flex: 0 0 auto; }
 .tp-helper span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .tp-helper-stop { flex: 0 0 auto; border: 0; background: none; color: var(--err); cursor: pointer; font-size: 12px; padding: 0 2px; }

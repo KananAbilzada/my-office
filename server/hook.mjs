@@ -54,6 +54,7 @@ process.stdin.on('end', async () => {
     // When it finishes, a <task-notification> arrives in the session (as UserPromptSubmit).
     if (e.hook_event_name === 'PostToolUse' && (e.tool_name === 'Agent' || e.tool_name === 'Task')) {
       ev.async = e.tool_response?.status === 'async_launched' || e.tool_input?.run_in_background === true;
+      if (typeof e.tool_response?.agentId === 'string') ev.launched_id = e.tool_response.agentId; // which helper this launch became
     }
     await fetch(`http://${HOST}:${PORT}/event`, {
       method: 'POST',

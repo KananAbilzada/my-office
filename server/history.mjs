@@ -71,10 +71,16 @@ export function createHistory({ file, broadcast }) {
   function subagentStarted(ev, t) {
     if (!ev.agent_type) return;
     const own = (i) => i.project === ev.project && i.agent === ev.agent_type && i.source !== 'user';
-    const fresh = items.findLast((i) => own(i) && i.status === 'running' && !i.agentId && (i.launched === false || t - i.t < 15000));
+    // several helpers of one kind can start together: Claude's own note says which launch this one is
+    let launch = null;
+    try { if (ev.agent_id) launch = toolUseIdOf(ev.session_id, ev.agent_id); } catch {}
+    const waiting = items.filter((i) => own(i) && i.status === 'running' && !i.agentId && (i.launched === false || t - i.t < 15000));
+    const fresh = launch ? waiting.find((i) => i.id === launch) : waiting.at(-1);
+    // no note yet and more than one candidate: PostToolUse brings the exact id
+    const sure = !!launch || waiting.length === 1;
     if (fresh) {
       for (const i of items) if (i.launched === false && own(i)) i.launched = true;
-      if (ev.agent_id) fresh.agentId = ev.agent_id;
+      if (ev.agent_id && sure) fresh.agentId = ev.agent_id;
       save();
       return;
     }
@@ -157,11 +163,16 @@ export function createHistory({ file, broadcast }) {
         const patch = { status: 'done', result: ev.result, end: t };
         const mine = ev.agent_id && items.some((i) => i.status === 'running' && i.agentId === ev.agent_id);
         if (mine) finish((i) => i.agentId === ev.agent_id, patch);
-        else finish((i) => i.project === ev.project && i.agent === ev.agent_type && i.source !== 'user', patch);
+        // an id we don't know is not one of the helpers (e.g. Claude's own agent that compacts a helper's chat):
+        // it must not close somebody else's task. Only an event without an id is matched by kind.
+        else if (!ev.agent_id) finish((i) => i.project === ev.project && i.agent === ev.agent_type && i.source !== 'user', patch);
         break;
       }
       case 'PostToolUse':
-        if (isAgentTool(ev) && ev.tool_use_id) update(ev.tool_use_id, { launched: true }, (i) => i.launched === false);
+        if (isAgentTool(ev) && ev.tool_use_id) {
+          update(ev.tool_use_id, { launched: true }, (i) => i.launched === false);
+          if (ev.launched_id) update(ev.tool_use_id, { agentId: ev.launched_id }, (i) => i.agentId !== ev.launched_id);
+        }
         // a background agent is still working: <task-notification> or SubagentStop reports when it finishes
         if (isAgentTool(ev) && ev.tool_use_id && !ev.async) finish((i) => i.id === ev.tool_use_id, { status: 'done', end: t });
         break;
@@ -174,6 +185,7 @@ export function createHistory({ file, broadcast }) {
   return {
     flush,
     observe,
+    launchOf: (agentId) => items.findLast((i) => i.agentId === agentId)?.id ?? null,
     list: () => items.slice(-400),
     get: (id) => items.find((i) => i.id === id),
     update,
