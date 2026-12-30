@@ -401,6 +401,12 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     } catch { return false; }
   }
 
+  // office.json → "askTimeoutMinutes" (default 10; 0: wait for the user for as long as it takes)
+  const askTimeout = () => { const m = Number(defaults().askTimeout ?? 10); return Number.isFinite(m) && m > 0 ? m : 0; };
+  const skipped = (minutes, kind) => `The user did not answer within ${minutes} minutes and may be away. This is not an approval. ${kind === 'question'
+    ? 'Do not ask again now: leave the part that depends on the answer undone'
+    : 'Do not try this step again and do not get the same thing done another way: skip it'}, finish everything else you can, and at the end tell the user what was skipped and why you needed it.`;
+
   function ask(c, tool, input, opts) {
     if (ownRuleFile(c, tool, input)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
     // the user's permission list is for every AI: Claude applies it itself, for Gemini and ChatGPT the office does (permissions.mjs)
@@ -428,9 +434,18 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         always: project && !project.office ? alwaysRule({ dir: project.path, tool, input, mode: c.mode, mustAsk: !!opts.mustAsk }) : null,
         questions: tool === 'AskUserQuestion' ? input.questions : undefined,
       };
-      pending.set(id, { req, resolve, input, conv: c });
+      // nobody answers (night, away from the desk): the step is refused, never allowed, and the worker goes on with the rest
+      const minutes = askTimeout();
+      const timer = minutes ? setTimeout(() => {
+        if (!pending.has(id)) return;
+        say(c, 'note', `⏱ No answer in ${minutes} min, so this was skipped: ${req.kind === 'question' ? 'a question for you' : req.tool}. The work goes on without it.`);
+        answer(id, { allow: false, message: skipped(minutes, req.kind) });
+      }, minutes * 60_000) : null;
+      timer?.unref?.();
+      pending.set(id, { req, resolve, input, conv: c, timer });
       broadcast({ type: 'ask', req });
       opts.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
         if (!pending.delete(id)) return;
         broadcast({ type: 'ask-closed', id });
         resolve({ behavior: 'deny', message: 'Request cancelled' });
@@ -441,8 +456,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   function answer(id, body) {
     const p = pending.get(id);
     if (!p) return false;
+    clearTimeout(p.timer);
     pending.delete(id);
-    if (p.req.kind === 'question') {
+    if (p.req.kind === 'question' && body.allow !== false) {
       p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers: body.answers ?? {} } });
       say(p.conv, 'user', Object.values(body.answers ?? {}).join(', '));
     } else if (body.allow) {

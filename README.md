@@ -47,6 +47,7 @@ Everything is plain files; you never have to touch code.
 | Rename the office or the Boss | 🕸 Map → click your own card (top) → ✏️ Edit, or `npm run office` |
 | Change the Boss's own rules | 🕸 Map → click the Boss → ✏️ Edit (or edit `office/rehber.md`) |
 | Change how the Boss routes work | 🕸 Map → click a project → ✏️ Edit (or edit `office/rehber.md`) |
+| Change how long an agent waits for my answer | `"askTimeoutMinutes"` in `office.json` (default 10). When the time is up, a question or permission request is refused, never allowed: the agent skips that step, finishes the rest and tells you what was skipped. `0` waits forever |
 | Use my own 3D design | see [docs/DESIGN.md](docs/DESIGN.md) |
 | Keep it running in the background (Mac) | `npm run service:install` |
 

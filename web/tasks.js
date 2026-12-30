@@ -449,6 +449,8 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     if (!confirm(text)) return;
     api('/api/stop', open).catch((e) => flash(e.message));
   };
+  // a reply is being written or helpers are running. After a reply the process stays open for a few seconds more: that is not work
+  const isBusy = (st) => !!st.running && ((st.turn ?? true) || !!st.helpers?.length);
   const helperName = (h) => (h.agent && findPerson(open?.project, h.agent)?.name) || h.agent || (h.type === 'local_bash' ? 'terminal command' : 'helper');
   const helperNames = (list) => list.map(helperName).join(', ');
   // the helper's entry in the task list (its chat is opened through it)
@@ -740,10 +742,10 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     const scrolled = ui.convs.scrollLeft;
     ui.convs.hidden = !list.length || (list.length === 1 && list[0].conv === conv);
     ui.convs.replaceChildren(...list.map((s) => {
-      const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${s.running ? ' running' : ''}`);
+      const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${isBusy(s) ? ' running' : ''}`);
       b.type = 'button';
-      b.title = `${s.title || 'New chat'}${s.running ? ' — working' : ''}${s.fast && !noFast(s) ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
-      if (s.running) b.append(el('i', 'tp-conv-dot'));
+      b.title = `${s.title || 'New chat'}${isBusy(s) ? ' — working' : ''}${s.fast && !noFast(s) ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
+      if (isBusy(s)) b.append(el('i', 'tp-conv-dot'));
       // this chat has a question/permission waiting for an answer
       const waiting = [...asks.values()].filter(({ req }) => req.project === project && req.conv === s.conv && askOwner(req) === s.agent);
       if (waiting.length) {
@@ -908,11 +910,11 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     renderEffortSel(st, !!shownLog);
     renderMode(st);
     renderUsage(st);
-    const others = convsOf(project, agent).filter((s) => s.conv !== conv && s.running).length;
+    const others = convsOf(project, agent).filter((s) => s.conv !== conv && isBusy(s)).length;
     const turn = st.turn ?? st.running; // older servers have no "turn"
     const helpers = st.helpers ?? [];
     renderHelpers(helpers);
-    const now = turn ? '● working' : st.running ? `● helpers working (${helpers.length})` : st.hasSession ? 'chat in progress' : 'ready';
+    const now = turn ? '● working' : isBusy(st) ? `● helpers working (${helpers.length})` : st.hasSession ? 'chat in progress' : 'ready';
     // context: tokens re-read on every step; when it reaches compactAt the chat is compacted automatically
     const k = (n) => `${Math.round(n / 1000)}k`;
     const full = st.ctx && st.compactAt ? st.ctx / st.compactAt : 0;
@@ -920,8 +922,8 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     ui.state.textContent = `${person?.roomName ?? project} — ${now}${others ? ` · ${others} other ${others === 1 ? 'chat' : 'chats'} working` : ''}${model}${ctx}`;
     ui.state.title = [mInfo ? `Model: ${mInfo.model}${mInfo.effort ? `, effort: ${mInfo.effort}` : ''}${mInfo.guess ? ' (inherited from the session that gave the task)' : ''}` : '',
       st.ctx ? `Context: ${st.ctx.toLocaleString()} tokens — the whole chat is re-read on every step.${st.compactAt ? ` Window ${k(st.compactAt)}: at ~${k(st.compactAt - 33000)} the chat is compacted automatically.` : ''} Opening a new chat for a new task is cheapest.` : ''].filter(Boolean).join('\n');
-    ui.state.className = st.running ? 'running' : '';
-    ui.stop.hidden = !st.running;
+    ui.state.className = isBusy(st) ? 'running' : '';
+    ui.stop.hidden = !isBusy(st);
     // icon button: no text, the explanation is in the title
     ui.stop.title = turn || !helpers.length
       ? `Stop — cuts the current reply${helpers.length ? '; background helpers keep working' : ''}`
@@ -939,7 +941,7 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
       ? `Write to ${person?.name ?? agent} — goes to this task's chat and picks up where it left off (Enter: send)`
       : turn
       ? `${person?.name ?? ''} is working. Your message arrives right away and is read on the next step (e.g. “stop”, “do it another way”).`
-      : st.running
+      : isBusy(st)
         ? `${person?.name ?? ''}'s helpers are working in the background. Your message goes right away.`
       : isLead
         ? 'Write a task for the Boss — they will split the work among agents (Enter: send)'

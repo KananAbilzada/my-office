@@ -45,6 +45,7 @@ Hər şey adi fayllardır, koda toxunmaq lazım deyil.
 | Ofisin, Rəhbərin adını dəyişim | 🕸 Map → öz kartınıza (ən yuxarı) klik → ✏️ Edit |
 | Rəhbərin öz qaydalarını dəyişim | 🕸 Map → Rəhbərə klik → ✏️ Edit (və ya `office/rehber.md`) |
 | Rəhbərin işi necə payladığını dəyişim | 🕸 Map → layihəyə klik → ✏️ Edit (və ya `office/rehber.md`) |
+| Agentin cavabımı nə qədər gözlədiyini dəyişim | `office.json`-da `"askTimeoutMinutes"` (standart 10). Vaxt bitəndə sual və ya icazə sorğusu rədd olunur, heç vaxt icazə verilmir: agent həmin addımı keçir, qalanını bitirir və nəyi keçdiyini yazır. `0`: sonsuz gözləyir |
 | Öz 3D dizaynımı qoyum | [docs/DESIGN.md](docs/DESIGN.md) |
 | Arxa planda işləsin (Mac) | `npm run service:install` |
 

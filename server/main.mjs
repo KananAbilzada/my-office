@@ -105,7 +105,7 @@ const tasks = createTasks({
   storeFile: path.join(RUNTIME, 'tasks.json'),
   // default model and effort: office.json → "model", "effort" (read again on every task)
   // limitResume: when an AI hits its plan limit, wait for the reset and continue (tasks.mjs → onLimit; office settings on the Map)
-  defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome, limitResume: o.limitResume }; },
+  defaults: () => { const o = officeSettings(); return { model: o.model, effort: o.effort, chrome: o.chrome, limitResume: o.limitResume, askTimeout: o.askTimeoutMinutes }; },
   // the AI this worker moves to at its AI's plan limit (off unless set for the worker: Map → the worker → Edit)
   limitFallbackFor: (c) => (c.project === OFFICE_ID ? officeAgentLimitFallback(officeSettings(), c.agent) : agentLimitFallback(c.project, c.agent)),
   // the worker's own model (agents/<agent>.md → model:; "inherit" → the model in office.json). Boss: office.json → agentModels.main
