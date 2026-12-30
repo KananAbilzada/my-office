@@ -269,7 +269,8 @@ function checkFiles(list) {
   });
 }
 const sizeText = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-function saveUploads(projectId, files) {
+// inMessage: false — only the paths can go along (a relayed message is plain text), so the PDF note is left out
+function saveUploads(projectId, files, { inMessage = true } = {}) {
   if (!files.length) return { note: '', docs: [], names: '' };
   const project = projectId === OFFICE_ID ? officeProject() : projects.find((x) => x.id === projectId && !x.error);
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
@@ -285,7 +286,7 @@ function saveUploads(projectId, files) {
     fs.writeFileSync(file, f.buf);
     const pdf = /\.pdf$/i.test(name) && f.buf.subarray(0, 5).toString('latin1') === '%PDF-';
     if (pdf) docs.push({ media_type: 'application/pdf', data: f.buf.toString('base64'), thumb: null, name });
-    lines.push(`- ${file} (${sizeText(f.buf.length)})${pdf ? ' — PDF, its content is also in this message' : ''}`);
+    lines.push(`- ${file} (${sizeText(f.buf.length)})${pdf && inMessage ? ' — PDF, its content is also in this message' : ''}`);
   }
   return {
     note: `[The user attached files, saved on disk — open them with Read when needed:\n${lines.join('\n')}]`,
@@ -323,7 +324,7 @@ async function handleApi(req, res, pathname) {
   if (req.method !== 'POST' || !uiRequestOk(req)) return json(res, 403, { error: 'Not allowed' });
   try {
     // a task can carry images (base64), so the limit is larger only here
-    const b = await readJson(req, pathname === '/api/task' ? 60_000_000 : pathname.startsWith('/api/org/') ? 400_000 : 32_000);
+    const b = await readJson(req, pathname === '/api/task' || pathname === '/api/task-log/send' ? 60_000_000 : pathname.startsWith('/api/org/') ? 400_000 : 32_000);
     switch (pathname) {
       case '/api/task': {
         const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
@@ -483,8 +484,8 @@ async function handleApi(req, res, pathname) {
         const pending = [];
         for (const r of item.relays ?? []) {
           const hit = log.messages.find((m) => m.role === 'user' && !m.you && norm(m.text) === norm(r.text) && (!m.t || m.t >= r.t - 60_000));
-          if (hit) hit.you = true;
-          else if (!log.messages.some((m) => m.role === 'user' && m.t >= r.t)) pending.push(r);
+          if (hit) { hit.you = true; if (r.show) hit.text = r.show; }
+          else if (!log.messages.some((m) => m.role === 'user' && m.t >= r.t)) pending.push(r.show ? { ...r, text: r.show } : r);
         }
         return json(res, 200, { ok: true, ...log, pending, model, modelGuess: guess, effort: officeSettings().effort ?? null });
       }
@@ -537,16 +538,23 @@ async function handleApi(req, res, pathname) {
         const item = history.get(String(b.id ?? ''));
         const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
         if (!item || item.source === 'user') return json(res, 404, { error: 'Task not found' });
-        if (!prompt) return json(res, 400, { error: 'The message is empty' });
+        const images = checkImages(b.images);
+        const files = checkFiles(b.files);
+        if (!prompt && !images.length && !files.length) return json(res, 400, { error: 'The message is empty' });
         const owner = tasks.ownerOf(item.id);
         if (!owner) return json(res, 409, { error: 'The chat that gave this task was not found in the office (deleted) — write to the worker in a new chat.' });
         const p = projects.find((x) => x.id === item.project);
         const name = p?.people?.find((x) => x.agent === item.agent)?.name ?? item.agent;
+        // the relay carries text only: images and files are saved in the project and their paths go with the message
+        const pictures = images.map((im, i) => ({ name: `image-${i + 1}.${im.media_type.split('/')[1].replace('jpeg', 'jpg')}`, buf: Buffer.from(im.data, 'base64') }));
+        const up = saveUploads(item.project, [...pictures, ...files], { inMessage: false });
+        const text = [prompt, up.note].filter(Boolean).join('\n\n');
+        const show = [prompt, up.names && `📎 ${up.names}`].filter(Boolean).join('\n\n');
         // The sub-agent lives in the delegator's session: only the delegator's SendMessage reaches it. The delegator is just a mail carrier —
         // the message is written to the worker, the worker answers in its own panel; the delegator does not answer or comment itself.
-        const wrapped = `[Office relay — not addressed to you. The user is writing directly to ${name} from ${name}'s own panel, inside the task "${item.title}". Your only job: pass the message below to ${name} word for word with SendMessage (to: '${owner.agentId}') — do not start a new agent. Do NOT answer it, summarize it, or comment on it yourself; ${name} answers the user directly in their own panel. After sending, if you were in the middle of something, simply carry on with it; otherwise end your turn with no text. When ${name} finishes this, do not report it to the user unless it changes your own work.]\n\n${prompt}`;
-        const r = tasks.start(owner.project, owner.agent, wrapped, undefined, [], owner.conv, prompt, { relay: name, relayAgent: item.agent });
-        history.update(item.id, { status: 'running', end: undefined, result: undefined, relays: [...(item.relays ?? []), { text: prompt, t: Date.now() }].slice(-50) });
+        const wrapped = `[Office relay — not addressed to you. The user is writing directly to ${name} from ${name}'s own panel, inside the task "${item.title}". Your only job: pass the message below to ${name} word for word${up.note ? ', the attached file paths included,' : ''} with SendMessage (to: '${owner.agentId}') — do not start a new agent. Do NOT answer it, summarize it, or comment on it yourself; ${name} answers the user directly in their own panel. After sending, if you were in the middle of something, simply carry on with it; otherwise end your turn with no text. When ${name} finishes this, do not report it to the user unless it changes your own work.]\n\n${text}`;
+        const r = tasks.start(owner.project, owner.agent, wrapped, undefined, [], owner.conv, show, { relay: name, relayAgent: item.agent });
+        history.update(item.id, { status: 'running', end: undefined, result: undefined, relays: [...(item.relays ?? []), { text, ...(up.note ? { show } : {}), t: Date.now() }].slice(-50) });
         return json(res, 200, { ok: true, ...owner, ...r });
       }
       case '/api/rewind/preview':

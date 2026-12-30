@@ -384,6 +384,12 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
   }
 
   let sending = false;
+  // what is attached, as the server takes it
+  const attachments = () => {
+    const images = attached.filter((a) => !a.file);
+    const files = attached.filter((a) => a.file).map(({ name, data }) => ({ name, data }));
+    return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) };
+  };
   ui.form.onsubmit = async (e) => {
     e.preventDefault();
     const prompt = ui.input.value.trim();
@@ -396,18 +402,14 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
       // a handed-off task's chat is shown: the message goes to that chat (the worker picks up where it left off)
       const task = taskToShow(open.project, open.agent, open.conv);
       if (task) {
-        if (attached.length) throw new Error('You can\'t send images or files to this chat, only text. Open a “＋ New chat” for that.');
-        if (!prompt) return;
-        await api('/api/task-log/send', { id: task.id, prompt });
+        await api('/api/task-log/send', { id: task.id, prompt, ...attachments() });
         clearDraft(sentKey);
         if (logs[task.id]) logs[task.id].at = 0; // refresh the chat right away
         renderPanel();
         return;
       }
       const target = { ...open };
-      const images = attached.filter((a) => !a.file);
-      const files = attached.filter((a) => a.file).map(({ name, data }) => ({ name, data }));
-      const r = await api('/api/task', { ...target, prompt, mode: ui.mode.value, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) });
+      const r = await api('/api/task', { ...target, prompt, mode: ui.mode.value, ...attachments() });
       // first message: the server opened a chat (or took the worker's latest chat) — the panel switches to it
       if (!target.conv && r.conv && isOpen(target.project, target.agent) && !open.conv) showConv(r.conv);
       viewTask = null; // your message goes to the worker's own chat: show that
