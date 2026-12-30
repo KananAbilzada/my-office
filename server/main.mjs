@@ -454,6 +454,8 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, await openLogin(b.id));
       case '/api/conv/model':
         return json(res, 200, { ok: true, ...tasks.setModel(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.model === 'string' && b.model ? b.model : null) });
+      case '/api/conv/mode':
+        return json(res, 200, { ok: true, ...(await tasks.setMode(b.project, checkAgent(b.project, b.agent), convId(b.conv), b.mode)) });
       case '/api/conv/effort':
         return json(res, 200, { ok: true, ...tasks.setEffort(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.effort === 'string' && b.effort ? b.effort : null) });
       case '/api/conv/delete':

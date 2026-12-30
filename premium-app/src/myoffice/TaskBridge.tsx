@@ -100,7 +100,7 @@ export async function sendToLead(prompt: string) {
   const r = await fetch('/api/task', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-office-ui': '1' },
-    body: JSON.stringify({ project: OFFICE, agent: 'main', prompt, mode: localStorage.getItem('office-mode') || 'default' }),
+    body: JSON.stringify({ project: OFFICE, agent: 'main', prompt }), // no mode: the Boss's chat keeps its own
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
   openTasks(LEAD);

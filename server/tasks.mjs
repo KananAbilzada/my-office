@@ -121,6 +121,7 @@ const LANGUAGE_RULES = `# Language (office rule)
 - Everything between workers is in English: ask_teammate requests, your replies to a teammate, sub-agent briefs.
 - A message that says it is from a teammate (for example "💬 Reply from ...") is not from the user and does not set the language.`;
 const MODES = new Set(['default', 'acceptEdits', 'auto', 'plan']);
+const MODE_NAMES = { default: 'Asks first', acceptEdits: 'Accepts file edits on its own', auto: 'Auto: asks only when risky', plan: 'Plan only' };
 const keyOf = (project, agent) => `${project}:${agent || 'main'}`;
 // A worker can have several chats (like in Claude): each has its own Claude session and
 // they can run at the same time. Key: "project:agent#chat".
@@ -1229,6 +1230,17 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       c.limitBack = null; // picked by hand: the office no longer moves it back after a limit
       const name = modelOf(c) ?? 'default model';
       say(c, 'note', `🧠 Model: ${name}${model ? '' : ' (the worker\'s own model)'}${c.running ? ' — from the next message, after the current work ends' : ' — from the next message'}`);
+      publishState(c);
+      return { conv: c.id };
+    },
+    // when the worker asks the user (default / acceptEdits / auto / plan): right away in a running chat if its AI can, otherwise from the next message
+    async setMode(projectId, agent, convId, mode) {
+      if (!MODES.has(mode)) throw new Error('No such mode');
+      const c = conv(projectId, agent, convId);
+      if (c.mode === mode) return { conv: c.id };
+      c.mode = mode;
+      const live = c.running && await Promise.resolve(c.running.setPermissionMode?.(mode) ?? false).then((r) => r !== false, () => false);
+      say(c, 'note', `✋ ${MODE_NAMES[mode]}${c.running && !live ? ' — after the current work ends. To apply it now: ■ Stop, then write “continue”' : ''}`);
       publishState(c);
       return { conv: c.id };
     },

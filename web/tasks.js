@@ -493,8 +493,23 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     if (!confirm(`Delete the chat “${st.title || 'New chat'}” with ${name}?\n\nClaude will no longer remember it (files are not touched). This can't be undone.`)) return;
     try { await api('/api/conv/delete', { project: st.project, agent: st.agent, conv: st.conv }); } catch (e) { flash(e.message); }
   }
-  ui.mode.onchange = () => { localStorage.setItem('office-mode', ui.mode.value); };
-  ui.mode.value = localStorage.getItem('office-mode') || 'default';
+  // When to ask: every chat has its own mode (the server keeps it). The list shows the open chat's mode, and a pick
+  // is only for that chat: it goes with the next message there. Before 2026-12-27 one pick was shown for everyone and
+  // went to whichever worker got the next message.
+  const modePicks = {}; // "project:agent#chat" → picked, not sent yet
+  const openKey = () => convKey(open.project, open.agent, open.conv);
+  ui.mode.title = 'When this worker should ask you. Only for this chat';
+  ui.mode.onchange = async () => {
+    if (!open) return;
+    const target = { ...open }, key = openKey(), mode = ui.mode.value;
+    modePicks[key] = mode; // no chat yet: goes with the first message
+    if (!target.conv) return;
+    try { await api('/api/conv/mode', { project: target.project, agent: target.agent, conv: target.conv, mode }); } catch (e) { flash(e.message); }
+  };
+  function renderMode(st) {
+    if (modePicks[openKey()] === st.mode) delete modePicks[openKey()];
+    ui.mode.value = modePicks[openKey()] ?? st.mode ?? 'default';
+  }
 
   // chat model: the worker's own model (agent file) or one picked for this chat (Fable, Opus...) — applies from the next message
   const modelSel = el('select', 'tp-model');
@@ -889,6 +904,7 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     const model = mInfo ? ` · ${modelName(mInfo.model)}${mInfo.effort ? ` (${mInfo.effort})` : ''}` : '';
     renderModelSel(st, !!shownLog); // a handed-off task's model comes from the sender's session, it can't be changed here
     renderEffortSel(st, !!shownLog);
+    renderMode(st);
     renderUsage(st);
     const others = convsOf(project, agent).filter((s) => s.conv !== conv && s.running).length;
     const turn = st.turn ?? st.running; // older servers have no "turn"

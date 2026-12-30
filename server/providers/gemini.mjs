@@ -489,6 +489,9 @@ class Query {
   }
   async stopTask() {}
   async applyFlagSettings() {}
+  // agy 1.6.4 accepts a mode change in the middle of a reply but goes on asking until that reply ends (tested 2026-12-27):
+  // false = "from the next message", when the session is set up again with the new mode
+  async setPermissionMode() { return false; }
   close() {
     if (this.sid && this.busy && server) server.notify('session/cancel', { sessionId: this.sid });
     this.end();
