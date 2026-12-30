@@ -14,7 +14,7 @@ import { claudeAccount } from './providers/accounts.mjs';
 import { createChangeTracker } from './changes.mjs';
 import { inheritSubagents, agentIdIn, lastContext } from './agentlog.mjs';
 import path from 'node:path';
-import { agentsDir, MODEL_RE } from './lib.mjs';
+import { agentsDir, MODEL_RE, uploadsDir } from './lib.mjs';
 import { userRules, rulesState, rulesNote, helperRulesHook, officeRulesHook, teamRulesFile, OFFICE_RULES_FILE } from './rules.mjs';
 import { ensureMemory, isMemoryNote } from './memory.mjs';
 import { decide, alwaysRule } from './permissions.mjs';
@@ -573,6 +573,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       prompt: input.stream(),
       options: {
         cwd: project.path,
+        additionalDirectories: [uploadsDir(project.id)], // the files you attach: read without a permission prompt
         ...(fresh ? { sessionId: c.sessionId }
           : fork ? { resume: fork.from, resumeSessionAt: fork.at, forkSession: true, sessionId: c.sessionId }
             : { resume: c.sessionId }),

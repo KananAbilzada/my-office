@@ -203,7 +203,7 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
   // ---------- images ----------
   // You can paste an image/file (Cmd+V), drag and drop it onto the panel, or pick it with 📎.
   // Large images are shrunk in the browser to fit Claude's limit. Other files (PDF, text, archives...)
-  // go as they are: the server writes them to the project's .claude/uploads/ folder and tells Claude the path.
+  // go as they are: the server writes them to .runtime/uploads/ (never into the project) and tells Claude the path.
   const MAX_IMAGES = 6;
   const MAX_FILES = 10;
   const MAX_FILE_BYTES = 15 * 1024 * 1024;

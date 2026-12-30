@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
-import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles, readLinks } from './lib.mjs';
+import { ROOT, HOST, PORT, PROJECTS, RUNTIME, WORKSPACE, ensureToken, ensureUserFiles, readLinks, UPLOADS, uploadsDir } from './lib.mjs';
 import { loadProjects, composeBuilding, officeSettings } from './building.mjs';
 import { createTasks } from './tasks.mjs';
 import { PROVIDERS, providerOf, OTHER_AIS, otherAi, usageOf, updateEngines } from './providers/index.mjs';
@@ -251,8 +251,8 @@ function checkImages(list) {
   });
 }
 // Other files attached to a task (PDF, text, archive...): { name, data (base64) }.
-// Written to the project's .claude/uploads/ folder (inside the agent's working folder: it opens them with Read without a permission prompt),
-// and the path is added to the message. A PDF also goes as a document block: chats with no tools (Boss, helper) can read it too.
+// The browser doesn't tell where the file is on the computer, so a copy goes to .runtime/uploads/<project>/ (never into the project)
+// and its path is added to the message. A PDF also goes as a document block: chats with no tools (Boss, helper) can read it too.
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 function checkFiles(list) {
@@ -271,11 +271,10 @@ function checkFiles(list) {
 const sizeText = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 // inMessage: false — only the paths can go along (a relayed message is plain text), so the PDF note is left out
 function saveUploads(projectId, files, { inMessage = true } = {}) {
-  if (!files.length) return { note: '', docs: [], names: '' };
-  const project = projectId === OFFICE_ID ? officeProject() : projects.find((x) => x.id === projectId && !x.error);
+  if (!files.length) return { note: '', docs: [], names: '', paths: [] };
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-  const dir = path.join(project.path, '.claude', 'uploads', `${stamp}-${crypto.randomBytes(2).toString('hex')}`);
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = path.join(uploadsDir(projectId), `${stamp}-${crypto.randomBytes(2).toString('hex')}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const used = new Set();
   const lines = [], docs = [];
   for (const f of files) {
@@ -283,7 +282,8 @@ function saveUploads(projectId, files, { inMessage = true } = {}) {
     for (let i = 2; used.has(name.toLowerCase()); i++) name = f.name.replace(/(\.[^.]*)?$/, (ext) => `-${i}${ext}`);
     used.add(name.toLowerCase());
     const file = path.join(dir, name);
-    fs.writeFileSync(file, f.buf);
+    f.path = file;
+    fs.writeFileSync(file, f.buf, { mode: 0o600 });
     const pdf = /\.pdf$/i.test(name) && f.buf.subarray(0, 5).toString('latin1') === '%PDF-';
     if (pdf) docs.push({ media_type: 'application/pdf', data: f.buf.toString('base64'), thumb: null, name });
     lines.push(`- ${file} (${sizeText(f.buf.length)})${pdf && inMessage ? ' — PDF, its content is also in this message' : ''}`);
@@ -292,8 +292,20 @@ function saveUploads(projectId, files, { inMessage = true } = {}) {
     note: `[The user attached files, saved on disk — open them with Read when needed:\n${lines.join('\n')}]`,
     docs,
     names: files.map((f) => f.name).join(' · '),
+    paths: files.map((f) => f.path),
   };
 }
+const imageFiles = (images) => images.map((im, i) => ({ name: `image-${i + 1}.${im.media_type.split('/')[1].replace('jpeg', 'jpg')}`, buf: Buffer.from(im.data, 'base64') }));
+// copies older than 30 days are deleted (Claude Code keeps its own chats that long too)
+function cleanUploads() {
+  const old = Date.now() - 30 * 86_400_000;
+  const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name)); } catch { return []; } };
+  for (const dir of list(UPLOADS).flatMap(list)) {
+    try { if (fs.statSync(dir).mtimeMs < old) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+}
+cleanUploads();
+setInterval(cleanUploads, 86_400_000).unref();
 // chat id: only short, simple characters (if missing — the worker's last chat)
 const convId = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : undefined);
 // "+ Project": the project's folder. On a Mac a folder picker opens (the browser does not give the full path)
@@ -333,7 +345,10 @@ async function handleApi(req, res, pathname) {
         if (!prompt && !images.length && !files.length) return json(res, 400, { error: 'The task is empty' });
         const agent = checkAgent(b.project, b.agent);
         const up = saveUploads(b.project, files);
-        const withFiles = [prompt, up.note].filter(Boolean).join('\n\n');
+        // the image itself is in the message; as in Claude Code, the worker also gets its path (to put it in the project, edit it...).
+        // The office's own chats have no file tools, and a slash command goes as it is
+        const pics = b.project === OFFICE_ID || prompt.startsWith('/') ? [] : saveUploads(b.project, imageFiles(images)).paths;
+        const withFiles = [prompt, ...pics.map((f) => `[Image: source: ${f}]`), up.note].filter(Boolean).join('\n\n');
         const sent = b.project === OFFICE_ID ? withFiles : withLanguageNote(withFiles);
         const display = [prompt, up.names && `📎 ${up.names}`].filter(Boolean).join('\n\n');
         return json(res, 200, { ok: true, ...tasks.start(b.project, agent, sent, b.mode, [...images, ...up.docs], convId(b.conv), display) });
@@ -545,9 +560,8 @@ async function handleApi(req, res, pathname) {
         if (!owner) return json(res, 409, { error: 'The chat that gave this task was not found in the office (deleted) — write to the worker in a new chat.' });
         const p = projects.find((x) => x.id === item.project);
         const name = p?.people?.find((x) => x.agent === item.agent)?.name ?? item.agent;
-        // the relay carries text only: images and files are saved in the project and their paths go with the message
-        const pictures = images.map((im, i) => ({ name: `image-${i + 1}.${im.media_type.split('/')[1].replace('jpeg', 'jpg')}`, buf: Buffer.from(im.data, 'base64') }));
-        const up = saveUploads(item.project, [...pictures, ...files], { inMessage: false });
+        // the relay carries text only: images and files are saved on disk and their paths go with the message
+        const up = saveUploads(item.project, [...imageFiles(images), ...files], { inMessage: false });
         const text = [prompt, up.note].filter(Boolean).join('\n\n');
         const show = [prompt, up.names && `📎 ${up.names}`].filter(Boolean).join('\n\n');
         // The sub-agent lives in the delegator's session: only the delegator's SendMessage reaches it. The delegator is just a mail carrier —

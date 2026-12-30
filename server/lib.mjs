@@ -18,6 +18,14 @@ export const PORT = Number(process.env.MY_OFFICE_PORT || officePort() || 4800);
 /** model that can be written in an agent file and in office.json: "claude-opus-5-5", "opus" or "provider/model" */
 export const MODEL_RE = /^[\w.\-[\]]{1,60}$|^[\w.-]{1,40}\/[\w.\-:/@]{1,100}$/;
 export const RUNTIME = path.join(ROOT, '.runtime');
+// What you attach to a message, one folder per project. As in Claude Code, nothing is written into the project itself;
+// the workers of that project may read this folder without asking (additionalDirectories in tasks.mjs)
+export const UPLOADS = path.join(RUNTIME, 'uploads');
+export const uploadsDir = (projectId) => {
+  const dir = path.join(UPLOADS, path.basename(String(projectId)));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+};
 export const PROJECTS = path.join(ROOT, 'projects');
 const TOKEN_FILE = path.join(RUNTIME, 'token');
 const LINKS_FILE = path.join(RUNTIME, 'links.json');
