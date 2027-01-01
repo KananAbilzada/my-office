@@ -341,6 +341,16 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 /* your message to a sub-agent, in the chat of whoever handed it off: a small note; click — the worker's panel */
 .task-panel .tp-msg.tp-relay { font-size: 13px; cursor: pointer; max-width: 100%; text-align: center; }
 .task-panel .tp-msg.tp-relay:hover { color: var(--ink); }
+/* teammates' requests and replies: one line each, a click opens the text */
+.task-panel .tp-msg.tp-mates { align-self: stretch; max-width: 100%; background: transparent; color: var(--muted); font-size: 13px; padding: 2px 10px; white-space: normal; }
+.tp-mates summary { cursor: pointer; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-mates summary::-webkit-details-marker { display: none; }
+.tp-mates summary::after { content: ' ▸'; }
+.tp-mates details[open] > summary::after { content: ' ▾'; }
+.tp-mates summary:hover, .tp-mates details[open] > summary { color: var(--ink); }
+.tp-mate-group > .tp-mate { margin: 4px 0 0 16px; }
+.tp-mate-body { margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--ink); overflow-x: auto; }
+.tp-mate-body:hover .tp-msg-actions { opacity: 1; }
 
 /* The Manager's personal list */
 .tp-personal-h { list-style: none; margin: 8px 2px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

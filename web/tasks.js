@@ -34,6 +34,12 @@ const msgTime = (t) => {
   e.title = d.toLocaleString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   return e;
 };
+// a teammate's request or reply (server/main.mjs → deliver, onReply): not your message, so the chat shows only its first line
+const MATE = /^(?:💬 (.+?) replied|🙋 (.+?)): (.*)(?:\n+([\s\S]*))?$/;
+const mateOf = (m) => {
+  const x = m.role === 'user' && !m.relay && MATE.exec(m.text ?? '');
+  return x ? { m, reply: !!x[1], name: x[1] ?? x[2], title: x[3], body: x[4] ?? '' } : null;
+};
 const withTime = (li, t) => { const e = msgTime(t); if (e) li.append(e); return li; };
 
 async function api(path, body) {
@@ -890,6 +896,50 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     return items;
   }
 
+  // ---------- teammates' messages: one line, a click opens the text ----------
+  const openMates = new Set(); // what you opened stays open when the chat is drawn again
+  // messages in a row become one line
+  function foldMates(list) {
+    const out = [];
+    for (const m of list) {
+      const x = mateOf(m);
+      if (!x) out.push(m);
+      else if (out.at(-1)?.mates) out.at(-1).mates.push(x);
+      else out.push({ mates: [x] });
+    }
+    return out;
+  }
+  function foldable(id, label, cls, fill, force) {
+    const d = el('details', cls);
+    d.append(el('summary', null, label));
+    let filled = false;
+    const show = () => { if (!filled) { filled = true; fill(d); } };
+    if (force || openMates.has(id)) { d.open = true; show(); }
+    d.ontoggle = () => { if (d.open) { openMates.add(id); show(); } else openMates.delete(id); };
+    return d;
+  }
+  function matesItem(mates, key, st) {
+    const li = el('li', 'tp-msg tp-mates');
+    const asked = (x) => !!x.m.uuid && rewinding?.uuid === x.m.uuid;
+    const one = (x) => foldable(`${key}|${x.m.t}|${x.title}`, x.reply ? `💬 ${x.name} replied: ${x.title}` : `🙋 ${x.name} asked: ${x.title}`, 'tp-mate', (d) => {
+      const box = el('div', 'tp-mate-body');
+      box.append(markdownEl(x.body || '(no text)'));
+      withTime(box, x.m.t);
+      if (x.m.uuid && !x.m.steer) box.append(asked(x) ? rewindCard(x.m, st) : rewindActions(x.m));
+      d.append(box);
+    }, asked(x));
+    if (mates.length === 1) li.append(one(mates[0]));
+    else {
+      const names = [...new Set(mates.map((x) => x.name))].join(', ');
+      const what = mates.every((x) => x.reply) ? 'replies' : mates.some((x) => x.reply) ? 'messages' : 'requests';
+      li.append(foldable(`${key}|${mates[0].m.t}|group`, `💬 ${mates.length} ${what}: ${names}`, 'tp-mate-group', (d) => d.append(...mates.map(one)), mates.some(asked)));
+    }
+    // one that has not reached the worker (or never did) says so without opening it
+    const late = mates.find((x) => x.m.queued || (x.m.steer && x.m.steer !== 'seen'))?.m;
+    if (late) li.append(el('small', `tp-queued${late.steer ? ` tp-steer-${late.steer}` : ''}`, late.steer ? STEER[late.steer] ?? '' : '⏳ sent after the work finished'));
+    return li;
+  }
+
   function renderPanel() {
     if (!open) return;
     syncDraft(); // you switched chats: the input box shows that chat's draft
@@ -956,7 +1006,8 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     const wasAtBottom = atBottom();
     const shown = taskToShow(project, agent, conv);
     if (shown) ui.chat.replaceChildren(...taskLogItems(shown, person, conv));
-    else ui.chat.replaceChildren(...(chats[key] ?? []).map((m) => {
+    else ui.chat.replaceChildren(...foldMates(chats[key] ?? []).map((m) => {
+      if (m.mates) return matesItem(m.mates, key, st);
       if (m.role === 'changes') return changesCard(m);
       // a message you wrote to another worker (sub-agent) passes through this session but isn't for this worker: shown as a small note
       if (m.relay) {
@@ -994,6 +1045,8 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
       }
       return li;
     }));
+    // teammates' answers that wait for the others (server/tasks.mjs → giveReplies)
+    if (!shown && st.held) ui.chat.append(el('li', 'tp-msg note', `⏳ ${[...new Set(st.held.names)].join(', ')} replied${st.held.waiting.length ? ` · waiting for ${[...new Set(st.held.waiting)].join(', ')}` : ''}. ${person?.name ?? agent} gets the replies together; a message from you delivers them now.`));
     if (!ui.chat.children.length) ui.chat.append(el('li', 'tp-empty', isLead
       ? 'No chat yet. Write a task and the Boss will split it among the agents.'
       : `No chat yet. Your task will go straight to ${person?.name ?? agent}.`));

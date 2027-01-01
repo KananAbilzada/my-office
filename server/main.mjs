@@ -124,11 +124,16 @@ const tasks = createTasks({
     // if the asker's chat was deleted meanwhile, the answer is not lost: it goes to a new chat
     let conv = r.conv;
     try { tasks.convExists(r.project, r.agent, conv) || (conv = tasks.newConv(r.project, r.agent).conv); } catch {}
-    tasks.start(r.project, r.agent,
-      `💬 Reply from ${name} (${from.agent}) to your request "${r.title}":\n\n${body}`,
-      undefined, [], conv,
-      `💬 ${name} replied: ${r.title}\n\n${ok ? body : stopped ? 'The request was stopped.' : 'The request ended with an error.'}`);
+    tasks.reply(r.project, r.agent, conv, {
+      name, title: r.title,
+      prompt: `💬 Reply from ${name} (${from.agent}) to your request "${r.title}":\n\n${body}`,
+      // web/tasks.js (MATE) folds messages with exactly this first line
+      display: `💬 ${name} replied: ${r.title}\n\n${ok ? body : stopped ? 'The request was stopped.' : 'The request ended with an error.'}`,
+    });
   },
+  // requests from this chat that are still being walked to a teammate's desk
+  carrying: (c) => [...handoffs.values()].filter((h) => h.from?.conv === c.conv && h.from.agent === c.agent && h.from.project === c.project)
+    .map((h) => projects.find((x) => x.id === h.project)?.people?.find((x) => x.agent === h.agent)?.name ?? h.agent),
 });
 const history = createHistory({ broadcast, file: path.join(RUNTIME, 'history.json') });
 // so the latest changes are not lost when the launchd service restarts (SIGTERM)

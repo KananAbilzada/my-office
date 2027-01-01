@@ -103,6 +103,10 @@ const GOAL_IDLE_LIMIT = 3;
 // (~90k in a 150k window); if it has grown too big, a new chat is opened. The same goes for a teammate's follow-up:
 // a thread above this size is not continued, a fresh chat gets a short handover of it (every step re-reads the whole context)
 const BACK_SHARE = 0.6;
+// a chat that asked several teammates gets their answers together: every answer on its own wakes the worker, and each wake-up
+// re-reads the whole chat. An answer waits for the others at most HOLD_MAX; HOLD_CHECK: how often waiting answers are looked at
+const HOLD_MAX = Number(process.env.OFFICE_HOLD_MAX) || 10 * 60_000;
+const HOLD_CHECK = 5000;
 // Project workers' instructions start with this (before their own agent file): what makes a chat expensive.
 // Every step re-reads the whole context, and screenshots / images stay in it until the chat is compacted.
 const CONTEXT_RULES = `# Keep your context small (office rule)
@@ -169,12 +173,13 @@ function chromeTabHooks() {
   };
 }
 
+// carrying({ project, agent, conv }): names of teammates this chat's request is still being walked to (ask_teammate)
 // onReply(replyTo, { ok, text, from }): a question asked of a worker is done (ask_teammate) — the answer goes back to the asker
 // modelFor(c): the worker's own model (from the agent file) or null → the office default model
 // compactWindow(): auto-compaction window (in tokens, ≥100000); 150000 if not given
 // limitFallbackFor(c): the AI this chat moves to at its AI's plan limit, { model, effort } (null: wait for the reset)
 // effortFor(c): the agent's own effort (agent file / office.json → agentEfforts) or null → the office default
-export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined, limitFallbackFor = () => null }) {
+export function createTasks({ broadcast, getProject, storeFile, sessionOptions = () => ({}), defaults = () => ({}), onReply = () => {}, onHook = () => {}, modelFor = () => null, effortFor = () => null, compactWindow = () => undefined, limitFallbackFor = () => null, carrying = () => [] }) {
   // c.pick: the model picked in the panel for this chat (wins over the agent's own model); if none — the agent's own model, then the office default
   const modelOf = (c) => c.pick ?? modelFor(c) ?? defaults().model ?? null;
   // effort the same way: picked for this chat → the agent's own → the office default
@@ -214,6 +219,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         replyTo: s.replyTo ?? null, // it is another worker's question: the answer goes back to them
         // which worker's which chat this chat serves requests from (ask_teammate): follow-up requests land here
         askedBy: s.askedBy ?? (s.replyTo ? { agent: s.replyTo.agent, conv: s.replyTo.conv } : null),
+        // teammates' answers waiting for the other teammates' answers: [{ name, title, prompt, display, t }] — giveReplies
+        heldReplies: s.heldReplies ?? [],
         // other chats were merged into this one: their content is told to Claude once with the next message (run())
         carry: s.carry ?? null,
         // which version of the user's rules the chat has: in its instructions (start), and with later notes (seen) — rules.mjs
@@ -242,6 +249,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.replyTo ? { replyTo: s.replyTo } : {}),
         ...(s.askedBy ? { askedBy: s.askedBy } : {}),
         ...(s.carry ? { carry: s.carry } : {}),
+        ...(s.heldReplies?.length ? { heldReplies: s.heldReplies } : {}),
         ...(s.rules ? { rules: s.rules } : {}),
         ...(s.fromTask ? { fromTask: s.fromTask } : {}),
         ...(s.fromSession ? { fromSession: s.fromSession } : {}),
@@ -338,6 +346,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     ctx: c.ctx ?? null, compactAt: windowOf(),
     // the next message Claude guesses (like in Claude Code): a grey placeholder in the input box, accepted with Tab
     suggestion: c.suggestion ?? null,
+    // teammates' answers that are in, and who the chat still waits for before it gets them all together
+    held: c.heldReplies?.length ? { names: c.heldReplies.map((r) => r.name), waiting: awaited(c) } : null,
     // waiting for an AI plan limit: when the office continues the chat by itself
     limit: c.limit && !c.limit.fired ? { at: c.limit.at, ai: PROVIDERS[c.limit.provider]?.label ?? c.limit.provider } : null,
     ...(c.fromTask ? { fromTask: c.fromTask } : {}),
@@ -948,6 +958,54 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   setInterval(checkLimits, LIMIT_CHECK).unref();
   setTimeout(checkLimits, 10_000).unref(); // after a restart: a wait whose time passed while the office was closed
 
+  // ---------- teammates' answers (ask_teammate) ----------
+  // names of the teammates this chat still waits for. One stuck at a plan limit is not running, so the others' answers do not wait for it
+  function awaited(c) {
+    const working = [...convs.values()].filter((x) => x.running && x.replyTo?.conv === c.id && x.replyTo.agent === c.agent && x.replyTo.project === c.project);
+    return [...working.map((x) => x.replyTo.toName ?? x.agent), ...carrying({ project: c.project, agent: c.agent, conv: c.id })];
+  }
+  const takeReplies = (c) => { const r = c.heldReplies ?? []; c.heldReplies = []; return r; };
+  // gives the waiting answers to the chat as one message, once nobody else is awaited (or the first one has waited long enough)
+  function giveReplies(c) {
+    if (!c.heldReplies?.length || !getProject(c.project)) return false;
+    if (awaited(c).length && Date.now() - c.heldReplies[0].t < HOLD_MAX) return false;
+    const all = takeReplies(c);
+    sendTo(c, all.map((r) => r.prompt).join('\n\n---\n\n'), { display: all[0].display, after: all.slice(1) });
+    return true;
+  }
+  setInterval(() => {
+    for (const c of convs.values()) try { giveReplies(c); } catch (e) { console.error(`✖ Teammates' answers were not given to ${c.project}:${c.agent}: ${e.message}`); }
+  }, HOLD_CHECK).unref();
+
+  // a message goes to the chat's AI. before / after: teammates' answers that go inside the same message, shown around it in the chat
+  function sendTo(c, prompt, { images = [], display = prompt, extra = {}, before = [], after = [] } = {}) {
+    const uuid = crypto.randomUUID();
+    const show = (more = {}) => {
+      for (const r of before) say(c, 'user', r.display, { bundle: uuid });
+      say(c, 'user', display, { uuid, ...extra, ...more, ...shown(images) });
+      for (const r of after) say(c, 'user', r.display, { bundle: uuid });
+    };
+    if (c.running && c.send) {
+      // The process is running: the message goes to the same process at once. If a reply is being written, Claude reads it on the next step
+      // ("stop", "do it differently" — like Claude Code in the terminal). If only helpers are running, a new reply starts.
+      show(c.turn ? { steer: 'pending' } : {});
+      // Claude often sets aside a message read mid-reply with "I'll look later" and the question goes unanswered.
+      // So we add an instruction to the message (not shown in the chat): answer the question/request right away, before the next tool.
+      c.send({ prompt: c.turn ? withAnswerFirst(prompt) : prompt, images, uuid });
+      return { queued: false, steer: !!c.turn, conv: c.id };
+    }
+    if (c.running) {
+      // the process is still starting (rare): the message is queued and sent in the same chat as soon as the reply ends
+      c.queue.push({ prompt, images, uuid });
+      show({ queued: true });
+      publishState(c);
+      return { queued: true, conv: c.id };
+    }
+    show();
+    run(c, prompt, true, images, uuid); // runs in the background, results come through the live stream
+    return { queued: false, conv: c.id };
+  }
+
   // Messages sent before this feature was added have no uuid: we find them in the Claude session history
   // by text (in order) and restore the uuid, so old messages can be rewound to as well.
   const promptText = (message) => {
@@ -958,7 +1016,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
   };
   async function backfillUuids() {
     for (const c of convs.values()) {
-      if (!c.sessionId || c.running || (c.provider ?? 'claude') !== 'claude' || !c.chat.some((m) => m.role === 'user' && !m.uuid && m.text)) continue;
+      if (!c.sessionId || c.running || (c.provider ?? 'claude') !== 'claude' || !c.chat.some((m) => m.role === 'user' && !m.uuid && !m.bundle && m.text)) continue;
       const project = getProject(c.project);
       if (!project?.path) continue;
       let chain;
@@ -966,7 +1024,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const prompts = chain.filter((m) => m.type === 'user' && !m.parent_tool_use_id).map((m) => ({ uuid: m.uuid, text: promptText(m.message) })).filter((p) => p.text);
       let j = 0, changed = false;
       for (const m of c.chat) {
-        if (m.role !== 'user') continue;
+        if (m.role !== 'user' || m.bundle) continue; // bundle: went to Claude inside another message
         if (m.uuid) { const k = prompts.findIndex((p) => p.uuid === m.uuid); if (k >= 0) j = k + 1; continue; }
         // older sessions sent image-only messages as 'Şəkilə bax.' (Azerbaijani for 'Look at the image.')
         const want = (m.text || 'Look at the image.').trim();
@@ -1072,6 +1130,9 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       if (forkAt) c.forkAt = forkAt;
       else { c.sessionId = null; c.forkAt = null; } // went back to the first message: the chat starts from scratch
       c.queue = [];
+      // teammates' answers that went to Claude inside this message stay in the chat: Claude gets them again with the next message
+      const kept = c.chat.slice(0, i).filter((m) => m.bundle === uuid);
+      if (kept.length) c.carry = [c.carry, `[Office note: replies from your teammates, already shown in this chat:\n\n${kept.map((m) => m.text).join('\n\n')}\n\nEnd of the replies.]`].filter(Boolean).join('\n\n');
       c.chat = c.chat.slice(0, i);
       broadcast({ type: 'chat-reset', project: c.project, agent: c.agent, conv: c.id, chat: c.chat });
       say(c, 'note', `↩ Chat rolled back to before “${short}” · ${filesNote}`);
@@ -1111,26 +1172,17 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       if (MODES.has(mode)) c.mode = mode;
       // the chat was waiting for an AI plan limit: this message continues it now (no automatic continue later)
       if (c.limit && !c.running) c.limit = null;
-      const uuid = crypto.randomUUID();
-      if (c.running && c.send) {
-        // The process is running: the message goes to the same process at once. If a reply is being written, Claude reads it on the next step
-        // ("stop", "do it differently" — like Claude Code in the terminal). If only helpers are running, a new reply starts.
-        say(c, 'user', display, { uuid, ...extra, ...(c.turn ? { steer: 'pending' } : {}), ...shown(images) });
-        // Claude often sets aside a message read mid-reply with "I'll look later" and the question goes unanswered.
-        // So we add an instruction to the message (not shown in the chat): answer the question/request right away, before the next tool.
-        c.send({ prompt: c.turn ? withAnswerFirst(prompt) : prompt, images, uuid });
-        return { queued: false, steer: !!c.turn, conv: c.id };
-      }
-      if (c.running) {
-        // the process is still starting (rare): the message is queued and sent in the same chat as soon as the reply ends
-        c.queue.push({ prompt, images, uuid });
-        say(c, 'user', display, { uuid, ...extra, queued: true, ...shown(images) });
-        publishState(c);
-        return { queued: true, conv: c.id };
-      }
-      say(c, 'user', display, { uuid, ...extra, ...shown(images) });
-      run(c, prompt, true, images, uuid); // runs in the background, results come through the live stream
-      return { queued: false, conv: c.id };
+      // teammates' answers that are waiting go along with the new message. Not with a slash command (it must stand alone),
+      // a message for a sub-agent or a portal card's line
+      const before = prompt.startsWith('/') || extra.relay || extra.portal ? [] : takeReplies(c);
+      const full = before.length ? `${before.map((r) => r.prompt).join('\n\n---\n\n')}\n\n---\n\n[Office note: the teammate replies above came in meanwhile, they are not from the user. The new message in this chat is:]\n\n${prompt}` : prompt;
+      return sendTo(c, full, { images, display, extra, before });
+    },
+    // a teammate's answer to this chat's request: { name, title, prompt, display }. It goes in at once, or waits for the other teammates
+    reply(projectId, agent, convId, r) {
+      const c = conv(projectId, agent, convId);
+      c.heldReplies = [...(c.heldReplies ?? []), { ...r, t: Date.now() }];
+      if (!giveReplies(c)) publishState(c);
     },
     rewindPreview,
     rewind,
