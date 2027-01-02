@@ -10,6 +10,7 @@ import { uid } from '../core/types';
 import { keyFor, LEAD, office, personOf } from './config';
 import { handleServerMessage } from './handoff';
 import { setAsks, type OpenAsk } from './asks';
+import { setUnread } from './unread';
 import { setHelpers, type LiveHelper } from './helpers';
 
 /** Card containers over each person's head (Agents.tsx registers them). */
@@ -118,7 +119,7 @@ export function TaskBridge() {
     holder.innerHTML = MARKUP.trim();
     const panel = holder.firstElementChild as HTMLElement;
     document.body.append(panel);
-    ui = createTaskUI({ findPerson, onAsks: (list) => setAsks(list, askerKey), onHelpers: (list) => setHelpers(list, (h) => personKey(h.project, h.agent), (h) => (h.kind ? personKey(h.project, h.kind) : undefined)) });
+    ui = createTaskUI({ findPerson, onAsks: (list) => setAsks(list, askerKey), onHelpers: (list) => setHelpers(list, (h) => personKey(h.project, h.agent), (h) => (h.kind ? personKey(h.project, h.kind) : undefined)), onUnread: (list) => setUnread(list, (x) => personKey(x.project, x.agent)) });
     // closing our panel also clears the selection in the 3D office
     panel.querySelector('#tpClose')?.addEventListener('click', () => useOffice.getState().select(null));
     const stop = listenToServer({ onMessage: (m) => { handleServerMessage(m); ui?.handle(m); } });

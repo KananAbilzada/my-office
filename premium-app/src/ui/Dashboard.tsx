@@ -1,6 +1,7 @@
 import { openAsk, openHelper, pasteToLead, sendToLead } from '../myoffice/TaskBridge';
 import { useAsks, type AgentAsk } from '../myoffice/asks';
 import { useHelpers, type LiveHelper } from '../myoffice/helpers';
+import { useUnread } from '../myoffice/unread';
 import { LEAD, personOf } from '../myoffice/config';
 import { useEffect, useMemo, useState } from 'react';
 import { useOffice, selectProject } from '../store/useOffice';
@@ -97,6 +98,12 @@ function AskPill({ ask }: { ask: AgentAsk }) {
   );
 }
 
+/** Finished something you have not opened yet (like the blue dot in Claude). It goes away once you look at the chat. */
+function UnreadDot({ className = '' }: { className?: string }) {
+  return <span role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" className={`h-2.5 w-2.5 shrink-0 rounded-full bg-[#3b9dff] ${className}`} />;
+}
+const ON_BADGE = 'absolute -right-0.5 -top-0.5 ring-2 ring-[#16171d]';
+
 /** Helpers a worker has running right now, nested under their row. A finished helper's row goes away. */
 function HelperRows({ id }: { id: string }) {
   const list = useHelpers((s) => s.byAgent[id]);
@@ -129,6 +136,7 @@ function HelperRows({ id }: { id: string }) {
 function AgentRow({ id }: { id: string }) {
   const ask = useAsks((s) => s.byAgent[id]);
   const a = useOffice((s) => s.agents[id]);
+  const unread = useUnread((s) => !!s.byAgent[id]);
   const task = useOffice((s) => (a?.currentTaskId ? s.tasks[a.currentTaskId] : undefined));
   // a helper has its own row below: its title is not repeated here
   const nested = useHelpers((s) => !!task && !!s.byAgent[id]?.some((h) => h.title.slice(0, 60) === task.title.slice(0, 60)));
@@ -138,7 +146,7 @@ function AgentRow({ id }: { id: string }) {
   return (
     <button onClick={() => (ask ? openAsk(ask.id) : select(id))} title={ask ? 'Click to answer' : undefined}
       className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/6 ${ask ? ASK_ROW : selected === id ? 'bg-white/8' : ''}`}>
-      <AgentBadge id={id} />
+      <span className="relative shrink-0"><AgentBadge id={id} />{unread && <UnreadDot className={ON_BADGE} />}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] font-semibold">{a.name} <span className="font-normal text-muted">· {PROFILES[id].role.replace(' Agent', '')}</span></span>
@@ -156,6 +164,7 @@ function AgentRow({ id }: { id: string }) {
 function AgentActivity() {
   const agents = useOffice((s) => s.agents);
   const asks = useAsks((s) => s.byAgent);
+  const unread = useUnread((s) => s.byAgent);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (k: string) => setCollapsed((c) => {
     const n = { ...c, [k]: !c[k] };
@@ -193,6 +202,7 @@ function AgentActivity() {
                 className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-[10.5px] font-semibold uppercase tracking-wider text-muted hover:bg-white/5">
                 <span className={`inline-block w-2.5 transition-transform ${shut ? '' : 'rotate-90'}`}>▸</span>
                 <span className="truncate">{g.name}</span>
+                {shut && g.ids.some((id) => unread[id]) && <UnreadDot />}
                 {g.waiting > 0 && <span className="ml-auto shrink-0 rounded bg-demo px-1.5 py-0.5 font-bold normal-case tracking-normal text-slate-950">! {g.waiting} waiting</span>}
                 <span className={`${g.waiting ? '' : 'ml-auto'} shrink-0 rounded px-1.5 py-0.5 font-bold tabular-nums normal-case tracking-normal`}
                   style={{ color: g.active ? '#22c55e' : undefined, background: g.active ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.05)' }}>

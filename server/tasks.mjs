@@ -225,6 +225,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         carry: s.carry ?? null,
         // which version of the user's rules the chat has: in its instructions (start), and with later notes (seen) — rules.mjs
         rules: s.rules ?? null,
+        unread: !!s.unread, // work finished here and the user has not looked at it yet (blue dot)
         suggestion: s.suggestion ?? null, // Claude's next-message suggestion (placeholder in the input box)
         fromTask: s.fromTask ?? null, // opened from a handed-on task (the sub-agent's transcript)
         account: s.account ?? null, // which AI account the chat's last message went with (run → did the account change)
@@ -260,6 +261,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
         ...(s.provider && s.provider !== 'claude' ? { provider: s.provider } : {}),
         ...(s.fast ? { fast: true } : {}),
         ...(s.suggestion ? { suggestion: s.suggestion } : {}),
+        ...(s.unread ? { unread: true } : {}),
         ...(s.limit ? { limit: s.limit } : {}),
         ...(s.limitBack ? { limitBack: s.limitBack } : {}),
       }]));
@@ -346,6 +348,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     ctx: c.ctx ?? null, compactAt: windowOf(),
     // the next message Claude guesses (like in Claude Code): a grey placeholder in the input box, accepted with Tab
     suggestion: c.suggestion ?? null,
+    // finished, and the user has not opened this chat since (seen() clears it)
+    unread: !!c.unread,
     // teammates' answers that are in, and who the chat still waits for before it gets them all together
     held: c.heldReplies?.length ? { names: c.heldReplies.map((r) => r.name), waiting: awaited(c) } : null,
     // waiting for an AI plan limit: when the office continues the chat by itself
@@ -857,6 +861,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
             try { onReply(r, { ok, stopped: wasStopped, text, from: c }); } catch (e) { console.error(`✖ Could not send the answer back: ${e.message}`); }
           }
           c.turn = false;
+          if (!wasStopped) c.unread = true; // ■ is the user's own doing: nothing new to read
           // a suggestion may come after a successful reply: the process waits for it
           if (!wasStopped && m.subtype === 'success' && !wasReply && provider.caps.suggestions) suggestUntil = Date.now() + SUGGEST_WAIT;
           const next = c.queue.shift();
@@ -885,6 +890,7 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       // the process ended mid-reply (error, closed): so the worker doesn't get stuck in "Working"
       if (c.turn || c.helpers.length) {
         if (c.stopping) say(c, 'note', 'Task stopped');
+        else if (!hitLimit) c.unread = true; // ended with an error
         signal('Stop', { stopped: true, ...busy() });
       } else if (c.held) signal('Stop', busy()); // the last helper ended without another reply (e.g. it was stopped)
       c.held = false;
@@ -928,6 +934,8 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
     }
     if (d.limitResume === false) {
       say(c, 'error', `${what}. Write again${reset ? ` after ${clock(reset)}` : ' later'} or pick another AI (automatic continue is off in the office settings).`);
+      c.unread = true;
+      publishState(c);
       tellAsker(c, `${label} hit its plan limit and the work stopped: the answer comes here once the user continues it.`);
       return;
     }
@@ -1347,6 +1355,13 @@ export function createTasks({ broadcast, getProject, storeFile, sessionOptions =
       const c = createConv(projectId, agent, mode);
       publishState(c);
       return { conv: c.id };
+    },
+    // the user looked at the chat: its blue dot goes away on every open page
+    seen(projectId, agent, convId) {
+      const c = convs.get(convKey(projectId, agent, convId));
+      if (!c?.unread) return;
+      c.unread = false;
+      publishState(c);
     },
     // delete a chat (separately, with confirmation): Claude no longer remembers it, files are not touched
     removeConv(projectId, agent, convId) {

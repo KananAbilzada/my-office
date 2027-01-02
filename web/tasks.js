@@ -88,7 +88,7 @@ function chime(kind) {
   });
 }
 
-export function createTaskUI({ findPerson, onAsks, onHelpers }) {
+export function createTaskUI({ findPerson, onAsks, onHelpers, onUnread }) {
   const chats = {};       // "project:agent#chat" → messages
   const states = {};      // "project:agent#chat" → { conv, title, created, t, running, hasSession, mode }
   const asks = new Map(); // id → { req, cards: [] }
@@ -191,10 +191,51 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
     if (tab === 'chat') ui.input.focus();
   }
 
+  // ---------- finished but not looked at yet (blue dot) ----------
+  // The server keeps the mark per chat and per handed-on task, so it survives a reload and is the same on every open page.
+  const unreadConvs = (project, agent) => convsOf(project, agent).filter((s) => s.unread && !isBusy(s));
+  const unreadTasks = (project, agent) => delegated(project, agent).filter((h) => h.unread && h.status !== 'running');
+  // the newest thing this worker finished and you have not seen: { conv } or { task }
+  function newestUnread(project, agent) {
+    const s = unreadConvs(project, agent).sort((a, b) => (b.t ?? 0) - (a.t ?? 0))[0];
+    const h = unreadTasks(project, agent).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0];
+    if (h && (!s || (h.end ?? 0) > (s.t ?? 0))) return { task: h.id };
+    return s ? { conv: s.conv } : null;
+  }
+  let unreadSent = '[]';
+  function reportUnread() {
+    const list = [...Object.values(states).filter((s) => s.unread && !isBusy(s)), ...history.filter((h) => h.unread && h.status !== 'running')]
+      .map((x) => ({ project: x.project, agent: x.agent }));
+    const key = JSON.stringify(list);
+    if (key === unreadSent) return;
+    unreadSent = key;
+    onUnread?.(list);
+  }
+  // Looked at = it is on screen in the open panel and the office window is in front. Checked a moment later, because opening
+  // a person can pass through another chat of theirs first (openAsk, openHelper).
+  let seenTimer;
+  function markSeenSoon() {
+    clearTimeout(seenTimer);
+    seenTimer = setTimeout(() => {
+      if (!open || ui.panel.hidden || document.hidden || !document.hasFocus()) return;
+      const { project, agent, conv } = open;
+      const task = tab === 'history' || !!taskToShow(project, agent, conv);
+      if (task ? unreadTasks(project, agent).length : conv && states[convKey(project, agent, conv)]?.unread) {
+        api('/api/seen', { project, agent, ...(task ? {} : { conv }) }).catch(() => {}); // not marked: tried again on the next render
+      }
+    }, 300);
+  }
+  addEventListener('focus', markSeenSoon);
+  document.addEventListener('visibilitychange', markSeenSoon);
+
   function openPanel(project, agent = 'main', conv) {
+    // you clicked the person: what they finished and you have not seen opens first
+    const news = !conv && !isOpen(project, agent) ? newestUnread(project, agent) : null;
+    conv ??= news?.conv;
     conv ??= (isOpen(project, agent) && open.conv) || pickConv(project, agent);
     if (!isOpen(project, agent, conv)) rewinding = null;
-    if (!isOpen(project, agent)) viewTask = null;
+    if (!isOpen(project, agent)) viewTask = news?.task ?? null;
+    if (news) tab = 'chat';
     open = { project, agent, conv };
     if (conv) lastSeen[keyOf(project, agent)] = conv; else askOwn(project, agent);
     ui.panel.hidden = false;
@@ -746,12 +787,13 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
   function renderConvs(project, agent, conv) {
     const list = convsOf(project, agent);
     const scrolled = ui.convs.scrollLeft;
-    ui.convs.hidden = !list.length || (list.length === 1 && list[0].conv === conv);
+    ui.convs.hidden = !list.length || (list.length === 1 && list[0].conv === conv && !(viewTask && list[0].unread));
     ui.convs.replaceChildren(...list.map((s) => {
-      const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${isBusy(s) ? ' running' : ''}`);
+      const b = el('button', `tp-conv${s.conv === conv ? ' on' : ''}${isBusy(s) ? ' running' : s.unread ? ' unread' : ''}`);
       b.type = 'button';
       b.title = `${s.title || 'New chat'}${isBusy(s) ? ' — working' : ''}${s.fast && !noFast(s) ? ' — ⚡ fast mode' : ''}${s.t ? ` · ${clock(s.t)}` : ''}`;
       if (isBusy(s)) b.append(el('i', 'tp-conv-dot'));
+      else if (s.unread) { b.append(el('i', 'tp-conv-dot')); b.title += ' — finished, not opened yet'; }
       // this chat has a question/permission waiting for an answer
       const waiting = [...asks.values()].filter(({ req }) => req.project === project && req.conv === s.conv && askOwner(req) === s.agent);
       if (waiting.length) {
@@ -997,7 +1039,11 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
         ? 'Write a task for the Boss — they will split the work among agents (Enter: send)'
         : `Write a task for ${person?.name ?? agent} (${agent}) — it goes straight to them (Enter: send)`;
 
-    for (const b of ui.tabs) b.classList.toggle('on', b.dataset.tab === tab);
+    for (const b of ui.tabs) {
+      b.classList.toggle('on', b.dataset.tab === tab);
+      b.classList.toggle('unread', b.dataset.tab === 'history' && unreadTasks(project, agent).length > 0);
+    }
+    markSeenSoon();
     ui.chat.hidden = tab !== 'chat';
     ui.history.hidden = tab !== 'history';
 
@@ -1563,6 +1609,7 @@ export function createTaskUI({ findPerson, onAsks, onHelpers }) {
           break;
       }
       if (msg.type === 'snapshot' || msg.type === 'task-state' || msg.type === 'conv-removed') reportHelpers();
+      if (msg.type === 'snapshot' || msg.type === 'task-state' || msg.type === 'conv-removed' || msg.type === 'history') reportUnread();
     },
   };
 }

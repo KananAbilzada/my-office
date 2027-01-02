@@ -479,6 +479,12 @@ async function handleApi(req, res, pathname) {
         return json(res, 200, { ok: true, ...(await tasks.setMode(b.project, checkAgent(b.project, b.agent), convId(b.conv), b.mode)) });
       case '/api/conv/effort':
         return json(res, 200, { ok: true, ...tasks.setEffort(b.project, checkAgent(b.project, b.agent), convId(b.conv), typeof b.effort === 'string' && b.effort ? b.effort : null) });
+      // the user looked at a chat (conv), or at the worker's handed-on tasks (no conv): the blue dot goes away
+      case '/api/seen': {
+        const agent = checkAgent(b.project, b.agent), conv = convId(b.conv);
+        if (conv) tasks.seen(b.project, agent, conv); else history.seen(b.project, agent);
+        return json(res, 200, { ok: true });
+      }
       case '/api/conv/delete':
         tasks.removeConv(b.project, b.agent, convId(b.conv));
         return json(res, 200, { ok: true });

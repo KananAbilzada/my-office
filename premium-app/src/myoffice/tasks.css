@@ -259,6 +259,10 @@ div.tp-rewind-files { padding-left: 0; font-family: inherit; }
 .tp-conv:hover { color: var(--ink); }
 .tp-conv.on { color: var(--ink); border-color: #4f6bed; background: rgba(79, 107, 237, 0.18); }
 .tp-conv-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #2f9e64); box-shadow: 0 0 6px var(--ok, #2f9e64); }
+/* finished, not opened yet: blue instead of the green "working" */
+.tp-conv.unread { color: var(--ink); }
+.tp-conv.unread .tp-conv-dot { background: #3b9dff; box-shadow: 0 0 6px #3b9dff; }
+.tp-tabs button.unread::after { content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #3b9dff; vertical-align: middle; }
 .tp-conv-x { flex: 0 0 auto; opacity: 0.55; font-size: 11px; padding: 0 1px; }
 /* this chat has a question (?) or permission (!) waiting for an answer */
 .tp-conv.asking { color: var(--ink); border-color: #e0a92e; }

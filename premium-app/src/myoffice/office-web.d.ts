@@ -11,6 +11,7 @@ declare module '@office-web/tasks.js' {
     findPerson: (project: string, agent: string) => TaskPerson | null;
     onAsks?: (asks: import('./asks').OpenAsk[]) => void;
     onHelpers?: (helpers: import('./helpers').LiveHelper[]) => void;
+    onUnread?: (list: { project: string; agent: string }[]) => void;
   }): {
     openPanel(project: string, agent?: string): void;
     openAsk(id: string): void;

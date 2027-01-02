@@ -5,7 +5,7 @@ A 3D office for your AI agents: **Claude**, **ChatGPT** and **Gemini**, each on 
 - **Boss** — one for the whole office: reads your task and hands it to the right worker.
 - **Workers** — AI agents, each with their own folder, rules, limits and, if you like, their own AI.
 - **🕸 Map** — who reports to whom, every rule, limit and access, live — and you can edit it right there.
-- **Agent Activity** — every worker grouped by project: busy projects and busy workers on top, each group folds away with a click.
+- **Agent Activity** — every worker grouped by project: busy projects and busy workers on top, each group folds away with a click. A blue dot marks a worker who finished something you have not opened yet; it goes away once you look.
 
 ![The office on first start: the Demo Studio team in the built-in demo design](docs/screenshots/office.jpg)
 

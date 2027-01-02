@@ -38,6 +38,15 @@ export function createHistory({ file, broadcast }) {
   const flush = () => { clearTimeout(timer); if (pending) { pending = false; fs.writeFileSync(file, JSON.stringify(items), { mode: 0o600 }); } };
   const publish = (item) => { broadcast({ type: 'history', item }); save(); };
 
+  // a handed-on task that has just finished is unread until the user looks at it (blue dot). Tasks given by the user are not
+  // marked here: their chat is (tasks.mjs → unread). A worker's own helper (source = agent) reports to its worker, not to the user
+  function settle(item, patch) {
+    if (patch.status === 'running') item.unread = undefined;
+    else if (item.status === 'running' && (patch.status === 'done' || patch.status === 'error') && item.source !== 'user' && item.source !== item.agent) item.unread = true;
+    Object.assign(item, patch);
+    publish(item);
+  }
+
   function add(item) {
     items.push(item);
     if (items.length > MAX) items.shift();
@@ -46,8 +55,7 @@ export function createHistory({ file, broadcast }) {
   function finish(match, patch) {
     for (let i = items.length - 1; i >= 0; i--) {
       if (items[i].status === 'running' && match(items[i])) {
-        Object.assign(items[i], patch);
-        publish(items[i]);
+        settle(items[i], patch);
         return;
       }
     }
@@ -56,8 +64,7 @@ export function createHistory({ file, broadcast }) {
   function update(id, patch, onlyIf = () => true) {
     const item = items.findLast((i) => i.id === id);
     if (!item || !onlyIf(item)) return false;
-    Object.assign(item, patch);
-    publish(item);
+    settle(item, patch);
     return true;
   }
 
@@ -189,5 +196,9 @@ export function createHistory({ file, broadcast }) {
     list: () => items.slice(-400),
     get: (id) => items.find((i) => i.id === id),
     update,
+    // the user looked at this worker's handed-on tasks
+    seen(project, agent) {
+      for (const i of items) if (i.unread && i.project === project && i.agent === agent) { i.unread = undefined; publish(i); }
+    },
   };
 }
